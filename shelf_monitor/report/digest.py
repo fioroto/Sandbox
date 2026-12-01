@@ -15,8 +15,9 @@ grade e os gaps reais. Na ordem:
    captacao em 3 meses, com o produto proprio do concorrente marcado
    (16/10/2026), a captacao da semana, o ritmo e o esforco de trazer;
 2. **Ritmo de captacao**: o mapa de ritmo por casa, as maiores captacoes e
-   resgates, com a semana, e abaixo deles a captacao das vitrines por
-   categoria ANBIMA, a visao de mercado (19/10/2026);
+   resgates, com a semana e, ao lado, a captacao do fundo na XP pelas bases
+   internas (20/10/2026, `report.captacao_na_xp`), e abaixo deles a captacao
+   das vitrines por categoria ANBIMA, a visao de mercado (19/10/2026);
 3. **Vitrines**: so o que entrou e o que saiu;
 4. **Rentabilidade e custo**, so na edicao mensal (o primeiro digest do mes).
 
@@ -138,6 +139,7 @@ from shelf_monitor.report.performance import (
     prazo_da_rentabilidade,
 )
 from shelf_monitor.report.aggregate import _offer_manager, listing_funds, retail_funds
+from shelf_monitor.report import captacao_na_xp as na_xp
 from shelf_monitor.report.custo import classes_com_indice, nota_das_classes
 from shelf_monitor.report.digest_visao import (
     VisaoDoDigest,
@@ -546,6 +548,16 @@ def _notas_da_oportunidade(visao: VisaoDoDigest) -> list[str]:
             + " O produto próprio do concorrente entra marcado e fica fora dos números de "
             "cima."
         )
+        # A captacao da tabela por concorrente e de todos os gaps reais, e nao da
+        # lista (20/10/2026): sem a nota, o leitor a le como a do "Para trazer".
+        gaps = _rotulo_dos_gaps(op).lower()
+        notas.append(
+            f"Por concorrente: Semana e 3 meses somam todos os {gaps} da vitrine - na "
+            "lista ou não, para trazer ou produto próprio, captando ou resgatando -, com "
+            "informe, PL de ao menos R$ 1 mi no início e sem movimento estrutural. A "
+            "captação é a do fundo no mercado inteiro (informe da CVM), não a que cada "
+            "casa fez."
+        )
     if op.get("total_reais"):
         notas.append(
             "Na planilha: os gaps reais na aba Gaps XP e os cobertos - por fundo da XP, "
@@ -703,7 +715,7 @@ def _esforco_na_tabela(fundo: dict) -> str:
 
 
 def _resumo_da_casa(op: dict, casa: dict) -> list[str]:
-    """Gaps, quantos entram na lista, quantos dá para trazer e a captação deles."""
+    """Gaps, quantos entram na lista, quantos dá para trazer e a captação de todos os gaps."""
     com_fluxo = op.get("com_fluxo")
     return [
         milhar(casa["total_reais"]),
@@ -714,7 +726,7 @@ def _resumo_da_casa(op: dict, casa: dict) -> list[str]:
 
 
 def _md_resumo_por_casa(op: dict) -> list[str]:
-    """Concorrente a concorrente: gaps, quantos entram na lista e a captacao do que da para trazer."""
+    """Concorrente a concorrente: gaps, quantos entram na lista e a captacao de todos os gaps."""
     casas = op.get("por_casa") or []
     if not casas:
         return []
@@ -820,6 +832,7 @@ def _md_tabela_de_gaps(linhas: list[dict], com_cotistas: bool) -> list[str]:
     cabecalho = ["Fundo", "Categoria", "Casas", "Semana", "3 meses"]
     if com_cotistas:
         cabecalho.append("Cotistas")
+    # A taxa global saiu das tabelas em 21/10/2026, a pedido: segue na aba Gaps XP.
     cabecalho += ["Rent. 12m", "Ritmo na semana", "Esforço"]
     lines = [
         "| " + " | ".join(cabecalho) + " |",
@@ -966,7 +979,8 @@ def _html_oportunidade(visao: VisaoDoDigest, omitir: frozenset = frozenset()) ->
                     linha.append(_celula_de_cotistas(f))
                 linha += [_celula_de_rentabilidade(f), _esc(_esforco_na_tabela(f))]
                 tabela.append(linha)
-        numericas = {2, 3, 4, 5} if com_cotistas else {2, 3, 4}
+        # Os numeros a direita, da Semana a Rent. 12m.
+        numericas = set(range(2, cabecalho.index("Rent. 12m") + 1))
         parts.append(_tabela(
             cabecalho, tabela, direita=numericas, sinal={2, 3}, compacta=True,
             larguras={0: 28, 1: 8, 2: 15, 3: 13},
@@ -996,12 +1010,6 @@ _RITMOS_DO_QUADRO = (
 )
 
 
-def _ritmo_pela_lista(flow: dict) -> str | None:
-    """A casa cujo ritmo saiu da lista distribuivel (18/10/2026), ou None."""
-    ritmo = flow.get("ritmo_da_base") or {}
-    return ritmo.get("platform_id") if ritmo.get("fonte") == "base_interna" else None
-
-
 def _porcentagens_inteiras(parcelas: list[float]) -> list[int]:
     """As parcelas da linha em % inteiros que somam 100, pelos maiores restos.
 
@@ -1022,11 +1030,11 @@ def _bloco_do_ritmo(flow: dict) -> dict | None:
     "Sem serie" so vira coluna quando alguma casa tem fundo sem serie - a
     coluna de zeros so alargaria o mapa no telefone.
 
-    A casa cujo ritmo sai da lista distribuivel leva "(lista)" no nome: a linha
-    dela conta o que ela distribui, e a das outras, o que o site exibe.
+    Toda linha conta a vitrine do site, a prateleira aberta - tambem a da XP
+    (20/10/2026). De 18 a 20/10/2026 a da XP saia da lista distribuivel, como
+    "XP Investimentos (lista)".
     """
     por_casa = flow.get("tendencia_por_casa") or {}
-    pela_lista = _ritmo_pela_lista(flow)
     em_foco = [c for c in flow.get("casas") or [] if por_casa.get(c["platform_id"])]
     estados = [
         e for e in _RITMOS_DO_QUADRO
@@ -1042,12 +1050,10 @@ def _bloco_do_ritmo(flow: dict) -> dict | None:
         numeros = [por_estado.get(e, 0) / total for e in estados]
         # O rotulo de hoje, e nao o gravado no bloco: um bloco calculado antes de
         # 15/10/2026 ainda trazia "Itaú (íon)" (pedido de 19/10/2026).
-        rotulo = _platform_label(casa["platform_id"]) + (
-            " (lista)" if casa["platform_id"] == pela_lista else ""
-        )
-        linhas.append(
-            [rotulo, str(total), *(f"{n}%" for n in _porcentagens_inteiras(numeros))]
-        )
+        linhas.append([
+            _platform_label(casa["platform_id"]), str(total),
+            *(f"{n}%" for n in _porcentagens_inteiras(numeros)),
+        ])
         parcelas.append(numeros)
         casas.append(casa["platform_id"])
     if not linhas:
@@ -1096,7 +1102,44 @@ def _item_de_fundo(fundo: dict, com_cotistas: bool, visao: VisaoDoDigest) -> str
     rentabilidade = _frase_de_rentabilidade(fundo)
     if rentabilidade:
         detalhe += f", {rentabilidade}"
-    return f"{_nome_do_fundo(fundo['nome'])} - {detalhe} - {_casas_do_fundo(fundo, visao)}"
+    item = f"{_nome_do_fundo(fundo['nome'])} - {detalhe} - {_casas_do_fundo(fundo, visao)}"
+    return item + (f" - {_frase_na_xp(fundo)}" if _com_na_xp(visao) else "")
+
+
+# A captacao do fundo na XP ao lado da do mercado (pedido de 20/10/2026), nas
+# mesmas janelas e na mesma unidade (`report.captacao_na_xp`): so o fundo que a
+# XP distribui, ou os dela com o mesmo master.
+
+
+def _com_na_xp(visao: VisaoDoDigest) -> bool:
+    return na_xp.com_numero(visao.report.captacao_xp)
+
+
+def _frase_na_xp(fundo: dict) -> str:
+    """"na XP +12,0 MM em 3 meses, +1,0 MM na semana, pelo espelho"; "na XP: -"
+    quando a XP nao distribui o fundo."""
+    if not fundo.get("xp_ligacao"):
+        return "na XP: -"
+    # A janela sem numero sai da frase; a nota diz por que.
+    partes = [
+        f"{_mm(valor)} {prazo}" for valor, prazo in (
+            (fundo.get("captacao_xp_3m"), "em 3 meses"),
+            (fundo.get("captacao_xp_semana"), "na semana"),
+        ) if valor is not None
+    ]
+    via = na_xp.via(fundo)
+    return "na XP " + ", ".join(partes + ([via] if via else []))
+
+
+def _celula_na_xp(fundo: dict) -> str:
+    """HTML: a captacao na XP em 3 meses, com a da semana (e o caminho) miudos."""
+    if not fundo.get("xp_ligacao"):
+        return "-"
+    semana = fundo.get("captacao_xp_semana")
+    miudo = _linha(
+        "" if semana is None else f"{_mm(semana)} na semana", na_xp.via(fundo)
+    )
+    return _mm_ou_traco(fundo.get("captacao_xp_3m")) + (_miudo(_esc(miudo)) if miudo else "")
 
 
 def _md_ritmo(visao: VisaoDoDigest) -> list[str]:
@@ -1116,10 +1159,9 @@ def _md_ritmo(visao: VisaoDoDigest) -> list[str]:
     ritmo = _bloco_do_ritmo(flow)
     if ritmo:
         lines += [
-            "**Tendência dos fundos, por casa** - parcela dos fundos de cada "
-            f"{_prateleira_ou_vitrine(flow)} (com PL de ao menos R$ 1 mi no início) em cada "
-            "ritmo, mês contra os meses anteriores. Cada fundo está num ritmo só: a "
-            "linha soma 100%.",
+            "**Tendência dos fundos, por casa** - parcela dos fundos de cada vitrine "
+            "(com PL de ao menos R$ 1 mi no início) em cada ritmo, mês contra os meses "
+            "anteriores. Cada fundo está num ritmo só: a linha soma 100%.",
             "",
             "| " + " | ".join(ritmo["cabecalho"]) + " |",
             "|---|" + "---:|" * (len(ritmo["cabecalho"]) - 1),
@@ -1143,21 +1185,15 @@ def _md_ritmo(visao: VisaoDoDigest) -> list[str]:
         ]
     for nota in _notas_de_fora(flow):
         lines += [f"_{nota}._", ""]
-    ritmo_da_base = (flow.get("ritmo_da_base") or {}).get("nota")
-    if ritmo_da_base:
-        lines += [f"_{ritmo_da_base}._", ""]
     categoria = _nota_por_categoria(visao)
     if categoria:
         lines += [f"_{categoria}_", ""]
+    for nota in na_xp.notas(visao.report.captacao_xp):
+        lines += [f"_{nota}_", ""]
     prazo = _prazo_da_rentabilidade(visao.report)
     if prazo and any(fundos for _, fundos in listas):
         lines += [f"_{prazo}_", ""]
     return lines
-
-
-def _prateleira_ou_vitrine(flow: dict) -> str:
-    """"prateleira" quando o ritmo de uma casa saiu da lista, "vitrine" senao."""
-    return "prateleira" if _ritmo_pela_lista(flow) else "vitrine"
 
 
 # A legenda do ritmo (pedidos de 17/10/2026): logo depois dos numeros em
@@ -1258,7 +1294,7 @@ def _figura_do_ritmo(bloco: dict, flow: dict) -> str:
         )
     return figura(
         titulo,
-        _linha(f"% dos fundos de cada {_prateleira_ou_vitrine(flow)} por ritmo de captação",
+        _linha("% dos fundos de cada vitrine por ritmo de captação",
                _janela_da_captacao(flow.get("periodo") or {})),
         corpo,
         "Cada fundo num ritmo só: a linha soma 100% · fundos com PL de ao menos R$ 1 mi "
@@ -1270,10 +1306,12 @@ def _tabela_de_fundos_da_captacao(
     fundos: list[dict], com_cotistas: bool, visao: VisaoDoDigest
 ) -> str:
     """Uma lista de fundos da captacao como tabela: Fundo | Semana | 3 meses |
-    Cotistas | Rent. 12m | Casas. O ritmo da semana vai miudo sob ela, o ticket
-    por cotista novo sob os cotistas, a comparacao com a categoria sob a
-    rentabilidade."""
-    cabecalho = ["Fundo", "Semana", "3 meses"]
+    Na XP | Cotistas | Rent. 12m | Casas. O ritmo da semana vai miudo sob ela, a
+    semana na XP sob a captacao na XP, o ticket por cotista novo sob os
+    cotistas, a comparacao com a categoria sob a rentabilidade. Sem as bases da
+    XP, sem a coluna Na XP."""
+    com_xp = _com_na_xp(visao)
+    cabecalho = ["Fundo", "Semana", "3 meses"] + (["Na XP"] if com_xp else [])
     if com_cotistas:
         cabecalho.append("Cotistas")
     cabecalho += ["Rent. 12m", "Casas"]
@@ -1285,17 +1323,20 @@ def _tabela_de_fundos_da_captacao(
             _esc(_nome_do_fundo(fundo["nome"])), _celula_da_semana(fundo),
             _mm(fundo["captacao_liquida"]),
         ]
+        if com_xp:
+            linha.append(_celula_na_xp(fundo))
         if com_cotistas:
             linha.append(_celula_de_cotistas(fundo))
         linha += [_celula_de_rentabilidade(fundo), _esc(_casas_do_fundo(fundo, visao))]
         linhas.append(linha)
     # A semana com folga para o ritmo miudo ("saída persistente") caber numa linha.
-    larguras = {0: 30, 1: 17, 2: 14}
+    larguras = {0: 26, 1: 16, 2: 13, 3: 15} if com_xp else {0: 30, 1: 17, 2: 14}
     if com_cotistas:
-        larguras[3] = 12
+        larguras[cabecalho.index("Cotistas")] = 12
+    # Os numeros a direita, da Semana a Rent. 12m.
     return _tabela(
-        cabecalho, linhas, direita={1, 2, 3, 4} if com_cotistas else {1, 2, 3},
-        sinal={1, 2}, larguras=larguras,
+        cabecalho, linhas, direita=set(range(1, cabecalho.index("Rent. 12m") + 1)),
+        sinal={1, 2, 3} if com_xp else {1, 2}, larguras=larguras,
     )
 
 
@@ -1336,12 +1377,10 @@ def _html_ritmo(visao: VisaoDoDigest, omitir: frozenset = frozenset()) -> str:
             "de veículo, não demanda."
         )
     notas += [f"{nota}." for nota in _notas_de_fora(flow)]
-    ritmo_da_base = (flow.get("ritmo_da_base") or {}).get("nota")
-    if ritmo_da_base:
-        notas.append(f"{ritmo_da_base}.")
     categoria = _nota_por_categoria(visao)
     if categoria:
         notas.append(categoria)
+    notas += na_xp.notas(visao.report.captacao_xp)
     prazo = _prazo_da_rentabilidade(visao.report)
     if prazo and any(fundos for _, fundos in listas):
         notas.append(prazo)

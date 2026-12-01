@@ -13,6 +13,7 @@ Uso:
     python -m shelf_monitor custo                  # taxa de cada fundo contra a categoria dele
     python -m shelf_monitor mandato                # o que o regulamento de cada classe autoriza
     python -m shelf_monitor familias "KINEA"       # familias de estrategia de uma gestora
+    python -m shelf_monitor captacao-xp            # como as bases de captacao da XP foram lidas
     python -m shelf_monitor market                 # base geral do mercado (CVM)
     python -m shelf_monitor doctor                 # testa acesso as fontes
     python -m shelf_monitor diagnose               # sonda as fontes e grava evidencias
@@ -29,6 +30,7 @@ from functools import partial
 from pathlib import Path
 
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 
 from shelf_monitor.classify import ClassificationIndex
@@ -38,6 +40,7 @@ from shelf_monitor.collectors.cvm import (
     discover_managers,
     load_registro_rows,
 )
+from shelf_monitor.captacao_interna import carregar as carregar_captacao_interna
 from shelf_monitor.config import (
     CVM_REGISTRO_ZIP_URL,
     PLATFORMS,
@@ -68,6 +71,7 @@ from shelf_monitor.report.retail_flow import (
     print_retail_flow,
 )
 from shelf_monitor.report.aggregate import bloco_de_gaps, cnpjs_cobertos
+from shelf_monitor.report.captacao_na_xp import captacao_na_xp, diagnostico_do_cruzamento
 from shelf_monitor.report.dashboard import render_dashboard
 from shelf_monitor.report.digest import render_digest
 from shelf_monitor.report.familias import print_familias, relatorio_de_familias
@@ -99,7 +103,7 @@ from shelf_monitor.storage import (
     save_cvm_snapshot,
     save_shelf_snapshot,
 )
-from shelf_monitor.texto import contagem, data_br
+from shelf_monitor.texto import contagem, data_br, milhar
 
 console = Console()
 
@@ -326,6 +330,7 @@ def build_report(
         )
 
     attach_retail_flow(config, report)
+    attach_captacao_na_xp(config, report)
     # A serie mensal montada para os 12 meses serve a rentabilidade por fundo
     # quando ela e pedida - por isso ja sai com 24 competencias nesse caso.
     serie = attach_performance(
@@ -431,8 +436,7 @@ def attach_retail_flow(config: Config, report: RunReport) -> None:
     estava fora do ar. Sem ele, as superficies simplesmente omitem o bloco.
     """
     try:
-        # O ritmo da XP pela lista distribuivel (`attach_familias` ja a leu).
-        flow = build_retail_flow(config, report.snapshots, distribuivel=report.distribuivel)
+        flow = build_retail_flow(config, report.snapshots)
     except Exception as exc:  # noqa: BLE001 - fonte externa, bloco opcional
         console.print(
             f"[yellow]Captação não calculada:[/] {_short(str(exc))} "
@@ -459,6 +463,75 @@ def attach_retail_flow(config: Config, report: RunReport) -> None:
         )
     except Exception as exc:  # noqa: BLE001
         console.print(f"[yellow]Oportunidades de grade não calculadas:[/] {_short(str(exc))}")
+
+
+def attach_captacao_na_xp(config: Config, report: RunReport) -> None:
+    """Anexa a captacao na XP dos fundos de vitrine, pelas bases internas.
+
+    Nunca derruba a execucao: sem as bases (pasta vazia) o bloco sai
+    indisponivel com o motivo, e as superficies omitem a coluna. Modulo que
+    suprime o cruzamento por CNPJ (a previdencia) nao monta o bloco.
+    """
+    if report.suprime(BLOCO_CNPJ):
+        return
+    flow = report.retail_flow
+    if not (flow and flow.get("available")):
+        return
+    try:
+        base = carregar_captacao_interna(config, report.familias)
+        report.captacao_xp = captacao_na_xp(
+            flow, report.snapshots, report.distribuivel, report.familias, base
+        )
+    except Exception as exc:  # noqa: BLE001 - a pasta e opcional
+        console.print(f"[yellow]Captação na XP não calculada:[/] {_short(str(exc))}")
+        return
+    bloco = report.captacao_xp
+    # As recusas por arquivo e por motivo: 297 mil linhas recusadas viravam a
+    # primeira delas e um total, sem dizer que eram todas pelo mesmo motivo.
+    for arquivo in base.arquivos:
+        grupos = base.recusas_por_motivo(arquivo.nome)
+        if not grupos:
+            continue
+        motivo, _, primeira = grupos[0]
+        console.print("  [yellow]Base da XP[/] " + escape(
+            f"{arquivo.nome}: "
+            f"{contagem(arquivo.invalidas, 'linha recusada', 'linhas recusadas')} de "
+            f"{milhar(arquivo.linhas)} - "
+            + "; ".join(f"{milhar(q)} {m}" for m, q, _ in grupos[:3])
+            + f" (a primeira, linha {primeira.linha}: {primeira.motivo})"
+        ))
+    for aviso in base.avisos:
+        if "não parece trazer o CNPJ do fundo" in aviso:
+            console.print(f"  [yellow]{escape(aviso)}.[/]")
+    if base.invalidas:
+        console.print(
+            "  [dim]`python -m shelf_monitor captacao-xp` mostra como cada arquivo foi lido.[/]"
+        )
+    if not bloco.get("available"):
+        cor = "yellow" if base.arquivos else "dim"
+        console.print(f"  [{cor}]Captação na XP: {bloco.get('reason')}.[/]")
+        return
+    console.print(
+        f"Captação na XP: {bloco['descricao_da_base']} - "
+        f"{contagem(bloco['cruzados'], 'fundo de vitrine cruzado', 'fundos de vitrine cruzados')}"
+        + (
+            f" - [yellow]{contagem(len(base.invalidas), 'linha recusada', 'linhas recusadas')}[/]"
+            if base.invalidas else ""
+        )
+    )
+    for chave, rotulo in (("tres_meses", "3 meses"), ("semana", "semana")):
+        janela = bloco.get(chave) or {}
+        if janela and not janela.get("medida"):
+            console.print(f"  [yellow]Captação na XP, {rotulo} sem número:[/] {janela['motivo']}")
+    if bloco.get("fora_do_que_distribui"):
+        console.print(
+            "  [dim]"
+            + contagem(bloco["fora_do_que_distribui"], "fundo", "fundos")
+            + " com captação nas bases da XP e fora da vitrine e da lista da casa "
+            "ficam sem cruzamento.[/]"
+        )
+    for aviso in [a for a in base.avisos if "não parece trazer o CNPJ do fundo" not in a][:5]:
+        console.print(f"  [dim]{escape(_short(aviso))}[/]")
 
 
 def montar_serie_mensal(config: Config, meses: int) -> SerieMensal | None:
@@ -657,6 +730,7 @@ def render_outputs(
             familias=report.familias,
             distribuivel=report.distribuivel,
             mandatos=report.mandatos,
+            captacao_xp=report.captacao_xp,
         )
     except ImportError:
         spreadsheet_note = "instale openpyxl para gerar a planilha"
@@ -930,6 +1004,7 @@ def cmd_export(config: Config, args: argparse.Namespace) -> None:
     )
     attach_familias(config, avulso, com_carteira=not getattr(args, "no_carteira", False))
     attach_retail_flow(config, avulso)
+    attach_captacao_na_xp(config, avulso)
     com_rentabilidade = getattr(args, "with_rentabilidade", False)
     serie = attach_performance(
         config, avulso, meses_da_serie=24 if com_rentabilidade else 13
@@ -956,6 +1031,7 @@ def cmd_export(config: Config, args: argparse.Namespace) -> None:
         suprimidos=dict(config.blocos_suprimidos),
         familias=avulso.familias,
         distribuivel=avulso.distribuivel,
+        captacao_xp=avulso.captacao_xp,
     )
     total = sum(len(s.funds) for s in snapshots)
     console.print()
@@ -1023,7 +1099,7 @@ def cmd_captacao(config: Config, args: argparse.Namespace) -> None:
         f"[bold]Lendo o informe diário da CVM[/] para os fundos de vitrine "
         f"({args.months} meses)..."
     )
-    # O ritmo da XP pela lista distribuivel, como no relatorio.
+    # A lista da casa entra nas oportunidades de grade, como no relatorio.
     try:
         distribuivel = carregar_distribuivel(config)
     except Exception as exc:  # noqa: BLE001 - a pasta e opcional
@@ -1031,7 +1107,6 @@ def cmd_captacao(config: Config, args: argparse.Namespace) -> None:
         distribuivel = None
     resultado = build_retail_flow(
         config, snapshots, meses=args.months, force_download=args.force,
-        distribuivel=distribuivel,
     )
     oportunidades = (
         build_grade_opportunities(
@@ -1127,6 +1202,27 @@ def _avulso_com_familias(config: Config, snapshots: list[ShelfSnapshot]) -> RunR
 def _cobertos_dos_snapshots(config: Config, snapshots: list[ShelfSnapshot]) -> set[str]:
     """`_cobertos_na_vitrine` para os subcomandos que nao montam o RunReport."""
     return _cobertos_na_vitrine(_avulso_com_familias(config, snapshots))
+
+
+def cmd_captacao_xp(config: Config, args: argparse.Namespace) -> None:
+    """Como as bases de captacao da XP foram lidas, arquivo a arquivo.
+
+    So le a pasta (`data/captacao_xp`), sem a CVM: diz a base de cada arquivo, as
+    colunas usadas, o periodo, as linhas recusadas com o motivo e os dias uteis
+    que faltam na diaria - o que decide se o digest mostra a coluna Na XP.
+    """
+    config.ensure_dirs()
+    base = carregar_captacao_interna(config)
+    linhas = base.diagnostico()
+    # O cruzamento com o que a XP distribui: base lida e CNPJ nenhum batendo
+    # deixa a coluna Na XP zerada sem erro nenhum.
+    try:
+        distribuivel = carregar_distribuivel(config)
+    except Exception:  # noqa: BLE001 - a pasta e opcional
+        distribuivel = None
+    linhas += diagnostico_do_cruzamento(base, carregar_snapshots(config, ["xp"]), distribuivel)
+    for linha in linhas:
+        console.print(linha, markup=False, highlight=False)
 
 
 def cmd_familias(config: Config, args: argparse.Namespace) -> None:
@@ -1570,6 +1666,13 @@ def main() -> None:
     )
     add_carteira_arg(export_parser)
     export_parser.set_defaults(func=cmd_export)
+
+    captacao_xp_parser = subparsers.add_parser(
+        "captacao-xp",
+        help="Mostrar como as bases de captação da XP (data/captacao_xp) foram lidas",
+        parents=[common],
+    )
+    captacao_xp_parser.set_defaults(func=cmd_captacao_xp)
 
     familias_parser = subparsers.add_parser(
         "familias",

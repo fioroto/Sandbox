@@ -104,7 +104,7 @@ nesta ordem:
 | Secao | O que traz |
 |---|---|
 | Oportunidade de grade e gaps | a mensagem principal: os gaps reais (o que a XP nao tem de forma nenhuma - fora da vitrine e da lista da casa, sem espelho, equivalente nem correlato da mesma gestora, nem so em outra faixa de liquidez) que captam varejo em 3 meses, aceleram na semana e captam mais de R$ 10 MM nela; numeros em destaque, o resumo por concorrente e os 10 primeiros de cada um pela captacao em 3 meses, com o produto proprio do concorrente marcado; e a legenda do ritmo, que abre no clique, logo depois dos numeros |
-| Ritmo de captacao | o mapa de ritmo por casa e as maiores captacoes e resgates, com a captacao da semana e o ritmo dela; abaixo delas, a captacao de todos os fundos das vitrines por categoria ANBIMA - a visao de mercado -, na semana e em 3 meses, com o ritmo de cada uma |
+| Ritmo de captacao | o mapa de ritmo por casa e as maiores captacoes e resgates, com a captacao da semana e o ritmo dela e, ao lado, a captacao do fundo na XP pelas bases internas (coluna "Na XP"); abaixo delas, a captacao de todos os fundos das vitrines por categoria ANBIMA - a visao de mercado -, na semana e em 3 meses, com o ritmo de cada uma |
 | Vitrines: entradas e saidas | so o que entrou e o que saiu de cada vitrine |
 | Rentabilidade e custo | so na edicao mensal: o primeiro digest de cada mes |
 
@@ -171,14 +171,29 @@ Oportunidades de grade (12 meses e mediana), e a nota de cada aba da a janela de
 coluna (`performance.prazo_das_colunas_de_rentabilidade`). Retorno negativo e captacao
 liquida sobre o PL negativa aparecem com o sinal - o formato de taxa os trocava por "-".
 
+**Taxa global nos gaps** (20/10/2026). A aba Gaps XP ("Taxa global na vitrine (%)") traz a
+taxa global de cada fundo - administracao, gestao e distribuicao, em % ao ano - como o
+site da casa a mostra; com o fundo em duas casas, a menor. Ate 21/10/2026 ela saia
+tambem nas tabelas de gaps por concorrente do digest, ao lado da rentabilidade; saiu
+de la a pedido. Vem da vitrine e nao do Open
+Finance: o merge da precedencia ao catalogo, cujo `maxAdminFee` vem em fracao (0,02
+para 2%) e, em parte dos fundos, so com a taxa de administracao (o Itau Small Cap
+Valuation com 0,0005 no Open Finance e 2,0% no site). Como o minimo da vitrine, o merge
+guarda a taxa do site antes da precedencia (`FundOffer.taxa_da_vitrine`); snapshot
+gravado antes disso a le da divergencia registrada. Medido nas vitrines salvas (XP e
+BTG de 28/09, Itau de 14/10/2026, CNPJ contra CNPJ): 354 dos 391 gaps do BTG e os 311
+do Itau com taxa global, medianas de 0,90% e 1,70%. A coluna "Menor taxa adm (%)" e o
+campo mesclado: a da vitrine e, sem ela, a do Open Finance em % ("Taxa em pontos
+percentuais").
+
 **A lista de gaps do digest** (16/10/2026). Entra o gap real que capta em 3 meses e
 acelera na semana: ritmo "acelerando" (captacao por dia mais de 25% acima da media das
 12 semanas anteriores, que ja era positiva). Estavel, desacelerando, virou saida e,
 desde 19/10/2026, virou entrada ficam fora; e, desde a mesma data, o gap tem de
 captar mais de R$ 10 MM liquidos na semana (`CAPTACAO_MINIMA_NA_SEMANA`) - o fundo
-pequeno que acelera nao muda a grade. Os numeros de cima e o resumo por concorrente
-(coluna "Na lista") contam a mesma lista. A ordem e a captacao em 3 meses, 10 por
-concorrente, sem repetir fundo. O produto proprio do concorrente entra, marcado
+pequeno que acelera nao muda a grade. Os numeros de cima e as contagens do resumo por
+concorrente ("Na lista", "Para trazer") contam a mesma lista. A ordem e a captacao em 3
+meses, 10 por concorrente, sem repetir fundo. O produto proprio do concorrente entra, marcado
 "produto proprio" na coluna Esforco, e fica fora dos numeros de cima e do assunto, que
 contam so o que da para trazer (`report/oportunidade.py`). Ate ali a ordem era esforco e
 depois captacao, 5 por casa e sem o produto proprio - e no digest de 14/10/2026, 3 dos
@@ -186,6 +201,13 @@ depois captacao, 5 por casa e sem o produto proprio - e no digest de 14/10/2026,
 relatorio: no BTG 25 gaps aceleram na semana (14 para trazer, 11 produto proprio), no
 Itau 24 (8 e 16). Sem semana completa no informe, a lista nao filtra pelo ritmo e a nota
 diz isso. A planilha segue com a lista inteira, na ordem de esforco.
+
+**A captacao do resumo por concorrente** (pedido de 20/10/2026). As colunas Semana e 3
+meses somam todos os gaps reais da vitrine da casa - na lista ou nao, para trazer ou
+produto proprio, captando ou resgatando -, com o recorte da tabela por categoria:
+informe, PL de ao menos R$ 1 mi no inicio e sem movimento estrutural. A captacao e a do
+fundo no mercado inteiro, e a nota do digest diz isso. Ate ali somavam so o que dava
+para trazer da lista, e repetiam casa a casa os numeros de cima.
 
 **O Itau em todas as analises** (pedido de 14/10/2026). A oportunidade sai por
 concorrente: o resumo de cada um (gaps reais, quantos aceleram, quantos da para
@@ -924,6 +946,24 @@ o institucional (ex.: R$ 50 mil contra R$ 500 na tela). Sem ao menos 30 fundos c
 fundo barato": foi assim que o digest de 21/09 publicou que a XP nao tinha nenhum fundo
 abaixo de R$ 5 mil - a coleta de 23/09 achou 501 deles na lista dela.
 
+**Taxa em pontos percentuais** (20/10/2026). `admin_fee_pct` guarda a taxa em % ao ano
+(2,0 para 2%), como a vitrine e o extrato da CVM. O `maxAdminFee` do Open Finance vem
+em fracao na XP, no BTG e no Itau (0,02 para 2%) e em percentual na Nu; misturadas, as
+escalas faziam a taxa da maioria dos fundos sair 100 vezes menor na "Taxa adm (%)" da
+planilha, na mediana de taxa por casa do painel e na menor taxa dos gaps. O coletor do
+Open Finance decide a escala por catalogo, pela mediana das taxas positivas (ate 0,1 e
+fracao, e cada taxa ate 0,1 vira percentual - `shelf_monitor/taxas.py`), sem aviso de
+coleta. No merge, a taxa que a vitrine publica vence a do catalogo, que fica na
+divergencia: o `maxAdminFee` e, em parte dos fundos, so a de administracao (Itau Small
+Cap Valuation: 0,05% no catalogo, 2,0% no site). A do site so vale ate 20% ao ano, o
+teto do extrato: o site do BTG publicava 100,0 no Brasil Plural Debentures Incentivadas.
+O snapshot de prateleira passou a versao 2; o da versao 1 e corrigido na leitura, e o
+diff contra ele nao acusa mudanca de taxa (BTG de 25/09 para 28/09/2026: as mesmas 21
+mudancas reais, agora em %). Medianas das vitrines salvas: XP 1,00%, BTG 0,91%, Itau
+1,50% - antes 0,01 a 0,02. O fundo cuja taxa so a vitrine trazia, sem o Open Finance
+divergir, e indistinguivel no snapshot antigo: ate 0,1, num catalogo em fracao, e
+convertido junto.
+
 **Perfil de varejo.** Fundos exclusivos/restritos - exclusivo no registro CVM,
 publico-alvo profissional, marcados pela propria casa (flags da API do BTG) ou
 denunciados pelo nome (EXCLUSIVO/RESERVADO/RESTRITO/FAMILY OFFICE) - ficam **fora de
@@ -1131,6 +1171,83 @@ vem cifrado. Desde 2026-10-14 o coletor do Itau resolve o CNPJ pelo nome
 (`shelf_monitor/cnpj_por_nome.py`) antes do merge, e o fundo resolvido entra pela
 via (0) como qualquer outro.
 
+### Captacao na XP
+
+Pedido de 20/10/2026: ao lado das maiores captacoes e resgates do digest e de todo
+fundo da aba "Captacao por fundo" da planilha, quanto o fundo captou **na XP**. O
+informe da CVM e por fundo, nunca por distribuidor; a captacao na XP vem de duas
+bases internas, soltas em pastas fora do git (dado comercial; modelos em
+`data/captacao_xp/modelo_diaria.csv` e `modelo_mensal.csv`):
+
+- `data/captacao_xp/diaria/`: uma linha por fundo e dia; `data/captacao_xp/mensal/`:
+  uma linha por fundo e mes;
+- CSV (`;` ou `,`) ou Excel `.xlsx` (primeira aba; o cabecalho pode vir depois de
+  linhas de titulo); colunas por nome, em qualquer posicao: `cnpj` ou `cod_cnpj`
+  (ou `codigo_cvm`), como texto ou numero; a data (`data`, `dia`, `data_movimento`)
+  ou o mes (`mes`, `competencia`, `ago/2026`, `2026-08`, uma data do mes) - sem
+  nome conhecido, a primeira coluna so com datas, com aviso dizendo qual; e
+  `captacao_liquida` ou `captacao` sozinha - ou `captacao_bruta`/`aplicacao` e
+  `resgate`. As bases da XP trazem `cod_cnpj` em numero na coluna N e `captação` na
+  S (20/10/2026). CNPJ em notacao cientifica ("1,3E+13", o CSV salvo pelo Excel)
+  perdeu digitos e e recusado com esse motivo. Valores em reais; "(R$ mil)" ou
+  "(R$ MM)" no cabecalho multiplicam;
+- linhas do mesmo fundo e dia somam no arquivo; o mesmo dia em dois arquivos vale
+  o do ultimo pela ordem do nome (reexportar nao conta duas vezes); linha ruim sai
+  listada com o motivo (`captacao_interna.py`).
+
+**O que a primeira execucao com as bases da XP nao leu** (21/10/2026). Formato
+informado: diaria com a data (16/10/2026), `cod_cnpj` em numero e a captacao liquida
+com sinal; mensal com o mes 202607. Cinco formatos de exportacao eram recusados,
+quatro deles em silencio, e passam a ser lidos: a planilha do BI que grava a dimensao
+da aba como "A1" (no modo de leitura o openpyxl lia so essa celula); a data como numero
+serial do Excel (46311) ou aaaammdd (20261016); a pasta com acento (`Diária/`) e o
+arquivo solto em `data/captacao_xp/` - vale qualquer pasta, e fora de `diaria/` e
+`mensal/` decide o cabecalho. Tambem: todas as abas (a primeira com cabecalho), o
+titulo antes do cabecalho no CSV, o negativo contabil ("(1.234,56)", "1.234,56-") e o
+`.xls`/`.xlsb` recusado dizendo para salvar como `.xlsx`. O console do `run` e do
+`report` mostra as tres primeiras recusas, e `python -m shelf_monitor captacao-xp` le so
+a pasta, sem a CVM, e diz arquivo a arquivo a base, as colunas usadas, o periodo, as
+recusas com o motivo e os dias uteis que faltam na diaria - sem eles, a semana fica sem
+numero e o digest sem a coluna Na XP.
+
+**A coluna do CNPJ pelo cadastro** (21/10/2026). O `report` de 20/10/2026 recusou a base
+diaria inteira, 297.354 linhas por "CNPJ nao encontrado no cadastro da CVM", com os
+dados colados em `diaria/modelo_diaria.csv`: com as colunas da exportacao em outra
+ordem, a coluna "cnpj" do modelo recebeu outro campo. Com duas colunas de nome de CNPJ
+(o do cliente ao lado do `cod_cnpj` do fundo), vale a cujos valores estao no cadastro,
+conferida nas primeiras 200 linhas. O console e o diagnostico agrupam as recusas por
+motivo, arquivo a arquivo, e o arquivo recusado inteiro por CNPJ fora do cadastro diz
+que a coluna nao parece ser a do fundo. A planilha exportada vai como veio, com o
+cabecalho dela - os modelos so mostram os nomes de coluna aceitos.
+
+**CNPJ fora do cadastro entra** (21/10/2026). O modelo preenchido na ordem certa (`mes`
+202607, `cnpj` em numero, `captacao_liquida` com sinal) tambem tinha linhas recusadas:
+o leitor descartava todo CNPJ que o `mercado.csv` nao conhecia - fundo novo, FIDC, base
+de mercado desatualizada -, e na diaria isso esvaziou a base. A regra e da lista
+distribuivel, onde o CNPJ errado criaria cobertura falsa; na captacao ele so nao cruza
+com fundo nenhum. Agora a linha entra com o CNPJ como veio, e o aviso conta os fundos
+fora do cadastro com exemplos; o arquivo em que nenhum CNPJ esta no cadastro ainda diz
+que a coluna nao parece ser a do fundo.
+
+Os dois numeros comparam a mesma coisa (`report/captacao_na_xp.py`):
+
+- **mesma janela**: a semana e os 3 meses do bloco de captacao, com os mesmos dias.
+  O mes fechado sai da base mensal; o mes corrente e a semana, da diaria, ate o
+  ultimo dia completo do informe. A janela que as bases nao cobrem inteira fica sem
+  numero, com o motivo na nota ("a base diaria da XP vai ate 07/10/2026") - nunca a
+  soma parcial ao lado dos 3 meses da CVM;
+- **mesmo fundo**: so o fundo que a XP distribui (vitrine ou "distribui" na lista da
+  casa; "pode distribuir" nao conta). Sem ele, os fundos que a XP distribui com o
+  mesmo master pela carteira da CVM, somados ("pelo espelho", "pelo master", "por 2
+  fundos do mesmo master"). Classe paralela e correlato ficam de fora: outra
+  carteira, outro fluxo. O fundo que a XP nao distribui fica sem numero, e nao com
+  zero; o distribuido sem linha num dia (ou mes) que a base traz captou zero.
+
+Onde o mapa acaba: a data da base interna pode seguir o pedido do cliente, e a do
+informe da CVM, a cotizacao - em fundo de cotizacao longa, a captacao da semana na XP
+e a da CVM podem cair em semanas diferentes. Sem arquivo nas pastas, o digest e a
+planilha saem como antes, sem a coluna.
+
 ### Fundos caixa/simples fora das analises
 
 Fundo caixa e fundo simples sao produto padrao: toda casa tem o seu, e nenhum vira
@@ -1221,19 +1338,16 @@ R$ 88 mil a R$ 433 mil por cotista novo, e so o numero mostra que nao e varejo.
 A familia e o nivel 1 da categoria oficial. A categoria fina foi medida e descartada
 para este corte: 36 categorias ANBIMA, cada uma dominada por um ou dois fundos.
 
-**O ritmo da XP pela base interna** (18/10/2026). No mapa de ritmo por casa (captando,
-acelerando, virou saida, saida persistente), a linha da XP conta o que ela distribui,
-e nao so o que o site exibe: a mesma prateleira interna do custo - a lista
-distribuivel, situacao "distribui", sem as classes exclusivas -, com nome e categoria
-do cadastro, sem caixa/simples e sem previdencia, e o mesmo recorte das vitrines
-(informe, PL de ao menos R$ 1 mi no inicio, sem movimento estrutural). O fundo da lista
-que nenhuma vitrine exibe entra no ritmo da XP e so nele: a composicao, as listas de
-captacao e as oportunidades de grade seguem pela vitrine, onde "fora da vitrine" quer
-dizer o que o cliente nao ve. As demais casas seguem pela vitrine. No digest a linha
-sai como "XP Investimentos (lista)" e o mapa fala em "prateleira"; a nota de
-proveniencia (`ritmo_da_base`) vai no digest, no "Como ler" do painel e embaixo da
-tabela da planilha. Sem lista utilizavel - ou sem a base de mercado, de onde vem o nome
-e a categoria -, a XP fica na vitrine e a nota diz por que.
+**O ritmo da XP pela prateleira aberta** (20/10/2026). No mapa de ritmo por casa
+(acelerando, virou entrada, estavel, desacelerando, virou saida, saida persistente), a
+linha da XP conta a vitrine do site, como a das demais casas: o que qualquer cliente ve
+e compra, com o mesmo recorte (informe, PL de ao menos R$ 1 mi no inicio, sem
+movimento estrutural). Vale no digest, no painel e na aba Captacao por casa da
+planilha, que leem o mesmo quadro. De 18 a 20/10/2026 a linha saia da lista
+distribuivel ("XP Investimentos (lista)"), que soma fundos fora da vitrine - assessoria,
+private, FaaS - e por isso nao comparava a mesma coisa que as linhas do BTG e do Itau.
+A lista segue onde ela responde outra pergunta: cobertura dos gaps, gestora da casa,
+servico ao lado do fundo, custo da XP e o cruzamento da captacao na XP.
 
 ### Rentabilidade ponderada (`performance`)
 
