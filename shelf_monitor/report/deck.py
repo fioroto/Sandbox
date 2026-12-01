@@ -18,6 +18,13 @@ from shelf_monitor.config import Config
 from shelf_monitor.models import RunReport
 from shelf_monitor.report.aggregate import build_dashboard_data, listing_funds, resumo_do_funil
 from shelf_monitor.report.custo import classes_com_indice, nota_das_classes
+from shelf_monitor.report.mandatos import (
+    gaps_da_lista,
+    mm as _mm_mandato,
+    pct_do_pl,
+    pp as _pp_mandato,
+    prazos as _prazos_dos_mandatos,
+)
 from shelf_monitor.report.shared import (
     fontes_do_relatorio,
     movimentos_de_vitrine,
@@ -74,6 +81,10 @@ def render_deck(config: Config, report: RunReport) -> Path:
     # menos um gap. A supressao ja aparece no dashboard e no digest.
     if gaps.get("available") and gaps.get("total_gaps"):
         _gaps(prs, gaps)
+    # Previdencia: o gap por CNPJ nao se aplica, e a comparacao e por mandato.
+    if (report.mandatos or {}).get("available"):
+        _mandatos_gaps(prs, report.mandatos)
+        _mandatos_comuns(prs, report.mandatos)
     if platforms:
         _architecture(prs, platforms)
         _costs(prs, platforms, data.get("custo"))
@@ -382,6 +393,113 @@ def _gaps(prs, gaps: dict):
         else "Lista completa na planilha (aba Gaps XP)."
     )
     _text(slide, 0.6, 6.95, 12.1, 0.4, " ".join(notes), 9.5, color=_MUTED)
+
+
+def _mandatos_gaps(prs, bloco: dict):
+    """Os mandatos que a casa-base nao tem e outras seguradoras tem, com o que captam."""
+    funil = bloco["funil"]
+    base = bloco["baseline_label"]
+    slide = _blank(prs)
+    _rect(slide, 0, 0, _SLIDE_W_IN, _SLIDE_H_IN, _SURFACE)
+    n = funil["para_trazer"]
+    _title(
+        slide,
+        f"{n} {'mandato' if n == 1 else 'mandatos'} que a {base} não tem "
+        f"e outras seguradoras têm",
+        "Mandato Mãe Prev. da planilha de seguradoras - a mesma estratégia, mesmo com CNPJ "
+        "diferente em cada seguradora. " + "; ".join(_prazos_dos_mandatos(bloco)),
+    )
+    numeros = [(str(n), "mandatos que a XP não tem")]
+    if bloco.get("com_fluxo"):
+        numeros.insert(0, (
+            str(funil["captando"]),
+            "captando e acelerando" if bloco.get("com_ritmo") else "que captam em 3 meses",
+        ))
+        totais = bloco["totais_dos_gaps"]
+        if totais["captacao_3m"] is not None:
+            numeros.append((_mm_mandato(totais["captacao_3m"]), "captação deles em 3 meses"))
+    if funil["produto_do_concorrente"]:
+        numeros.append((str(funil["produto_do_concorrente"]), "produto do concorrente"))
+    x = 0.6
+    for valor, rotulo in numeros:
+        _text(slide, x, 1.55, 2.9, 0.6, valor, 28, bold=True)
+        _text(slide, x, 2.15, 2.9, 0.4, rotulo, 11, color=_INK_SOFT)
+        x += 3.05
+
+    lista = gaps_da_lista(bloco)[:10]
+    if not lista:
+        _text(slide, 0.6, 3.0, 12, 0.5,
+              "Nenhum mandato que a XP Seguros não tem capta e acelera na semana.", 14,
+              color=_INK_SOFT)
+        return
+    _table(
+        slide, 0.6, 2.85, 12.1,
+        ["Mandato", "Gestora", "Seguradoras", "Semana", "3 meses", "Esforço"],
+        [
+            [
+                g["mandato"], g["gestora"] or "-",
+                ", ".join(c["label"] for pid, c in g["casas"].items() if pid != bloco["baseline_id"]),
+                _mm_mandato(g["captacao_semana"]), _mm_mandato(g["captacao_3m"]), g["esforco"],
+            ]
+            for g in lista
+        ],
+        col_widths=[3, 2.6, 2.6, 1.2, 1.2, 2.0], size=10,
+    )
+
+
+def _mandatos_comuns(prs, bloco: dict):
+    """Onde a casa-base capta mais ou menos que outra seguradora no mesmo mandato."""
+    if not bloco["comparacao"]:
+        return
+    base = bloco["baseline_label"]
+    comuns = bloco["comuns"]
+    menos = [m for m in comuns if m["leitura"] == "capta_menos"]
+    slide = _blank(prs)
+    _rect(slide, 0, 0, _SLIDE_W_IN, _SLIDE_H_IN, _SURFACE)
+    _title(
+        slide,
+        f"Na mesma estratégia, a {base} capta menos em {len(menos)} de {len(comuns)} "
+        f"mandatos em comum",
+        "Captação em % do PL de início dos veículos de cada seguradora no mandato. "
+        + "; ".join(_prazos_dos_mandatos(bloco)),
+    )
+    _table(
+        slide, 0.6, 1.6, 12.1,
+        ["Seguradora", "Em comum", "XP capta mais", "Em linha", "XP capta menos", "Sem base",
+         "XP menos a seguradora"],
+        [
+            [
+                c["label"], str(c["mandatos_em_comum"]), str(c["xp_capta_mais"]),
+                str(c["em_linha"]), str(c["xp_capta_menos"]), str(c["sem_base"]),
+                _mm_mandato(c["saldo_3m"]),
+            ]
+            for c in bloco["comparacao"]
+        ],
+        col_widths=[2.6, 1.3, 1.5, 1.3, 1.6, 1.2, 2.2], size=11,
+    )
+    if not menos:
+        return
+    y = 1.6 + 0.32 * (len(bloco["comparacao"]) + 1) + 0.5
+    _text(slide, 0.6, y, 12, 0.4, "Onde a XP Seguros capta menos", 13, bold=True)
+    _table(
+        slide, 0.6, y + 0.45, 12.1,
+        ["Mandato", "XP Seguros", "Outras seguradoras", "Diferença"],
+        [
+            [
+                m["mandato"],
+                f"{pct_do_pl(m['xp']['pct_pl'])} do PL, {_mm_mandato(m['xp']['captacao_3m'])}",
+                "; ".join(
+                    f"{p['label']} {pct_do_pl(p['pct_pl'])}" for p in m["pares"]
+                ),
+                ", ".join(
+                    f"{_pp_mandato(p['delta_pp'])} ({p['label']})"
+                    for p in m["pares"] if p["delta_pp"] is not None
+                ) or "-",
+            ]
+            for m in menos[:6]
+        ],
+        col_widths=[3.2, 3.0, 3.6, 3.0], size=10,
+    )
 
 
 def _architecture(prs, platforms: list[dict]):

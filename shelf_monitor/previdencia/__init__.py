@@ -1,9 +1,16 @@
 """Monitor de previdencia - modulo independente do monitor de fundos.
 
 Uso:
+    python -m shelf_monitor.previdencia conferir   # confere a planilha de seguradoras
     python -m shelf_monitor.previdencia run        # coleta, diff e relatorios
     python -m shelf_monitor.previdencia collect    # so a coleta
     python -m shelf_monitor.previdencia report     # re-renderiza dos snapshots
+
+Desde 30/11/2026 as casas sao as seguradoras (XP Seguros, BTG Pactual, Itau,
+Brasilprev e Bradesco) e a comparacao e por Mandato Mae Prev., de uma planilha
+mantida a mao (`base.py`, `mandatos.py`, `conferencia.py`). O que segue sobre as
+vitrines publicas e o historico que motivou o modulo e as adaptacoes do
+enriquecimento, que continuam valendo.
 
 Por que um modulo separado, e nao um filtro sobre o monitor de fundos
 --------------------------------------------------------------------

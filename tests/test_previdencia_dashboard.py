@@ -8,8 +8,10 @@ testes travam a pagina propria (`shelf_monitor.previdencia.dashboard`):
 
 - o molde: tema claro, visao executiva estatica acima dos paineis, todos
   recolhidos, e todo alvo do JS presente na pagina - ou guardado por ele;
-- o conteudo: manchetes e placar com a seguradora, Nu e Inter como casas sem
-  vitrine publica, e cada bloco suprimido fora, com o motivo num painel so;
+- o conteudo: manchetes e placar com a base de seguradoras e os mandatos, a
+  seguradora que a planilha nao traz como "sem fundos na planilha", e cada
+  bloco suprimido fora, com o motivo num painel so;
+- os paineis de mandato: gaps, captacao lado a lado e conferencia da planilha;
 - o que ela reaproveita de fundos nao muda o dashboard de fundos.
 
 Os blocos de captacao e rentabilidade vem de `fixtures/previdencia/
@@ -37,6 +39,7 @@ from shelf_monitor.models import (
     SnapshotStatus,
 )
 from shelf_monitor.previdencia.config import (
+    CASAS_EXTRAS,
     MOTIVO_CNPJ,
     MOTIVO_COTISTAS,
     MOTIVO_PRODUTO_PROPRIO,
@@ -45,7 +48,8 @@ from shelf_monitor.previdencia.config import (
     ConfigPrevidencia,
 )
 from shelf_monitor.previdencia.dashboard import _decimal, render_dashboard_previdencia
-from shelf_monitor.previdencia.eixo import KEY_SEGURADORA
+from shelf_monitor.previdencia.eixo import KEY_GESTORA_BASE, KEY_MANDATO, KEY_SEGURADORA
+from shelf_monitor.previdencia.mandatos import montar_mandatos
 from shelf_monitor.report.dashboard import _SCRIPT
 from shelf_monitor.report.shared import rotulos_sobrepostos
 
@@ -58,7 +62,8 @@ PREVIDENCIA = dict(ConfigPrevidencia.blocos_suprimidos)
 
 # O que a pagina da previdencia nao publica (os mesmos de test_supressao).
 _COTISTAS = ("Ponderada por cotistas", "PL menos cotistas", "muita gente", " cotistas -")
-_CNPJ = ("Só nesta vitrine", "só ela exibe", "inclusão operacional", "faltam na XP", "só nela")
+# "inclusão operacional" saiu da lista: e o esforco de um gap de estrategia por mandato.
+_CNPJ = ("Só nesta vitrine", "só ela exibe", "faltam na XP", "só nela")
 
 # Alvos do JS que a pagina da previdencia nao tem, e que o JS guarda: o
 # painel de gaps, o saldo por corte, a arquitetura aberta, os exclusivos, os
@@ -79,28 +84,38 @@ def _vitrine(
     primeiro_cnpj: int,
     *,
     quando: datetime = AGORA,
+    mandatos: list[str] | None = None,
 ) -> ShelfSnapshot:
+    """Os fundos de uma seguradora na planilha: cada um com mandato e gestora."""
     fundos = []
     for i, seguradora in enumerate(seguradoras):
+        mandato = (mandatos or [f"Mandato {n}" for n in range(len(seguradoras))])[i]
         fundo = FundOffer(
             platform=platform,
             name=f"{platform.upper()} Prev {i} FIC FIM",
             cnpj=f"{primeiro_cnpj + i:08d}000191",
         )
-        fundo.sources = [CollectorStrategy.API_JSON.value]
+        fundo.sources = [CollectorStrategy.PLANILHA.value]
+        fundo.extra[KEY_MANDATO] = mandato
+        fundo.extra[KEY_GESTORA_BASE] = f"Gestora {mandato[-1]}"
         if seguradora:
             fundo.extra[KEY_SEGURADORA] = seguradora
         fundos.append(fundo)
     return ShelfSnapshot(
-        platform=platform, collected_at=quando, strategy=CollectorStrategy.API_JSON,
+        platform=platform, collected_at=quando, strategy=CollectorStrategy.PLANILHA,
         status=SnapshotStatus.OK, funds=fundos,
     )
 
 
 def _relatorio(*extras: ShelfSnapshot) -> RunReport:
+    # XP: Mandato 0, 1 e 2. BTG: 0 e 1 (em comum), 5 e 6 (gaps; a gestora 5 e a 6
+    # nao estao na XP). Mandato 2 e so da XP.
     xp = _vitrine("xp", ["XP Seguros"] * 3, 11110000)
-    btg = _vitrine("btg", ["KIPREV", "KIPREV", "ICATU", "KIPREV"], 22220000)
-    anterior = _vitrine("btg", ["KIPREV"] * 3, 22220000, quando=AGORA - timedelta(days=1))
+    btg = _vitrine(
+        "btg", ["BTG"] * 4, 22220000,
+        mandatos=["Mandato 0", "Mandato 1", "Mandato 5", "Mandato 6"],
+    )
+    anterior = _vitrine("btg", ["BTG"] * 3, 22220000, quando=AGORA - timedelta(days=1))
     snapshots = [xp, btg, *extras]
     report = RunReport(
         generated_at=AGORA, snapshots=snapshots,
@@ -111,6 +126,8 @@ def _relatorio(*extras: ShelfSnapshot) -> RunReport:
     report.performance = json.loads(json.dumps(_BLOCOS["performance"]))
     report.retail_flow = json.loads(json.dumps(_BLOCOS["retail_flow"]))
     report.grade_opportunities = json.loads(json.dumps(_BLOCOS["grade_opportunities"]))
+    with rotulos_sobrepostos(ROTULOS_PROPRIOS, CASAS_EXTRAS):
+        report.mandatos = montar_mandatos(report)
     return report
 
 
@@ -126,7 +143,7 @@ class _Base(unittest.TestCase):
         self.config.ensure_dirs()
 
     def _pagina(self, report: RunReport | None = None) -> str:
-        with rotulos_sobrepostos(ROTULOS_PROPRIOS):
+        with rotulos_sobrepostos(ROTULOS_PROPRIOS, CASAS_EXTRAS):
             caminho = render_dashboard_previdencia(self.config, report or _relatorio())
         self.assertEqual(caminho, self.config.reports_dir / "dashboard.html")
         return caminho.read_text(encoding="utf-8")
@@ -147,7 +164,10 @@ class TestMolde(_Base):
         self.assertGreaterEqual(len(paineis), 9)
         self.assertEqual([p for p, aberto in paineis if aberto], [], "painel aberto por padrão")
         self.assertLess(pagina.index('id="visao-executiva"'), pagina.index('class="panel"'))
-        for grupo in ("Captação e desempenho", "Composição das vitrines", "Qualidade dos dados"):
+        for grupo in (
+            "Mandatos: gaps e captação por estratégia", "Captação e desempenho",
+            "Composição das vitrines", "Qualidade dos dados",
+        ):
             self.assertIn(f'<p class="grupo">{grupo}</p>', pagina)
 
     def test_todo_alvo_do_js_existe_ou_e_opcional(self):
@@ -183,54 +203,51 @@ class TestVisaoExecutiva(_Base):
         executiva = _texto(self._executiva(self._pagina()))
         for proibido in _COTISTAS + _CNPJ:
             self.assertNotIn(proibido, executiva)
-        self.assertIn("Fundos na vitrine", executiva)
-        self.assertIn("em planos de 1 seguradora: XP Seguros", executiva)
+        self.assertIn("Fundos na base de seguradoras", executiva)
+        self.assertIn("XP Seguros, em 3 mandatos", executiva)
         self.assertIn("Maior: BTG Pactual, 4", executiva)
+        # Os mandatos: o que a XP Seguros nao tem e onde capta menos.
+        self.assertIn("Mandatos que a XP Seguros não tem", executiva)
+        self.assertIn("de 5 mandatos na planilha", executiva)
+        self.assertIn("Onde a XP Seguros capta menos", executiva)
         self.assertIn("Captação líquida em 3 meses", executiva)
         self.assertIn("Rentabilidade em 3 meses", executiva)
         # Onde esta o dinheiro, com o prazo e a casa que tem o menor indice.
         self.assertIn("PL abaixo da categoria em 3 meses", executiva)
-        self.assertIn("74% do PL da XP Investimentos, em 61% dos fundos: índice 1,21", executiva)
+        self.assertIn("74% do PL da XP Seguros, em 61% dos fundos: índice 1,21", executiva)
         self.assertIn("a seguir, BTG Pactual: índice 1,27", executiva)
         self.assertIn("de 01/07/2026 a 22/09/2026", executiva)
 
-    def test_leituras_dizem_a_seguradora_e_desde_quando(self):
+    def test_leituras_dizem_os_mandatos_e_desde_quando(self):
         executiva = _texto(self._executiva(self._pagina()))
         self.assertIn(
-            "XP Investimentos 3 fundos, em planos da XP Seguros; BTG Pactual 4 fundos, "
-            "em planos de 2 seguradoras (KIPREV 3, ICATU 1)",
+            "Base de seguradoras: XP Seguros 3 fundos em 3 mandatos; "
+            "BTG Pactual 4 fundos em 4 mandatos",
             executiva,
         )
-        self.assertIn("Nu (Nubank) e Banco Inter não têm vitrine pública de previdência", executiva)
+        self.assertIn("2 mandatos que a XP Seguros não tem e outras seguradoras têm", executiva)
         self.assertIn(f"coleta de {(AGORA - timedelta(days=1)):%d/%m/%Y}", executiva)
 
-    def test_placar_tem_a_seguradora_e_as_casas_sem_vitrine(self):
+    def test_placar_tem_os_mandatos_de_cada_seguradora(self):
         placar = self._executiva(self._pagina())
-        self.assertIn("fundos e seguradora", placar)
-        self.assertIn('<tr class="base"><th scope="row">XP Investimentos</th>', placar)
-        self.assertIn("KIPREV e ICATU", placar)
-        # Nu e Inter nao tem snapshot util no `report` - e nao somem do placar.
-        for casa in ("Nu (Nubank)", "Banco Inter"):
-            linha = re.search(rf'<th scope="row">{re.escape(casa)}</th>(.*?)</tr>', placar)
-            self.assertIsNotNone(linha, casa)
-            self.assertIn("sem vitrine pública", linha.group(1))
+        self.assertIn("fundos e mandatos", placar)
+        self.assertIn('<tr class="base"><th scope="row">XP Seguros</th>', placar)
+        self.assertIn("3 mandatos", placar)
+        self.assertIn("4 mandatos", placar)
 
-    def test_casa_sem_vitrine_nao_vira_falha_de_coleta(self):
-        """No `run` o snapshot do Nu vem UNAVAILABLE: continua "sem vitrine publica"."""
-        nu = ShelfSnapshot(
-            platform="nu", collected_at=AGORA, strategy=CollectorStrategy.HTML_SCRAPE,
+    def test_seguradora_sem_fundos_na_planilha_nao_vira_falha_de_coleta(self):
+        """A coleta e local: o snapshot UNAVAILABLE e a planilha sem a seguradora."""
+        brasilprev = ShelfSnapshot(
+            platform="brasilprev", collected_at=AGORA, strategy=CollectorStrategy.PLANILHA,
             status=SnapshotStatus.UNAVAILABLE, funds=[],
-            error="Nenhuma vitrine pública de previdência encontrada (2026-09-22).",
+            error="a planilha de seguradoras não traz fundos da seguradora Brasilprev",
         )
-        placar = self._executiva(self._pagina(_relatorio(nu)))
+        placar = self._executiva(self._pagina(_relatorio(brasilprev)))
         self.assertNotIn("coleta indisponível", placar)
-        self.assertEqual(placar.count('<th scope="row">Nu (Nubank)</th>'), 1)
-
-    def test_casa_sem_seguradora_publicada(self):
-        itau = _vitrine("itau", [None, None], 33330000)
-        pagina = self._pagina(_relatorio(itau))
-        self.assertIn("seguradora não publicada", self._executiva(pagina))
-        self.assertIn("Itaú 2 fundos, sem seguradora publicada", _texto(pagina))
+        linha = re.search(r'<th scope="row">Brasilprev</th>(.*?)</tr>', placar)
+        self.assertIsNotNone(linha)
+        self.assertIn("sem fundos na planilha", linha.group(1))
+        self.assertEqual(placar.count('<th scope="row">Brasilprev</th>'), 1)
 
 
 class TestPaineis(_Base):
@@ -249,13 +266,13 @@ class TestPaineis(_Base):
         for proibido in _COTISTAS + _CNPJ:
             self.assertNotIn(proibido, texto)
 
-    def test_seguradora_no_lugar_da_arquitetura_aberta(self):
+    def test_a_base_de_seguradoras_no_lugar_da_vitrine_e_da_arquitetura_aberta(self):
         pagina = self._pagina()
         vitrine = _texto(pagina[pagina.index('id="vitrine-section"'):pagina.index('id="classes-section"')])
-        self.assertIn("Seguradora dos planos", vitrine)
+        self.assertIn("Base de seguradoras", vitrine)
         self.assertNotIn("Arquitetura aberta", vitrine)
-        self.assertIn("XP Investimentos XP Seguros 3 100%", vitrine)
-        self.assertIn("BTG Pactual KIPREV 3 75% ICATU 1 25%", vitrine)
+        # Cada casa e a propria seguradora: a tabela "seguradora dos planos" nao tem o que dizer.
+        self.assertNotIn("Seguradora dos planos", vitrine)
 
     def test_gestoras_levam_a_ressalva_da_gestora_registrada(self):
         pagina = self._pagina()
@@ -276,14 +293,71 @@ class TestPaineis(_Base):
         lead = re.search(r'id="perf-section">.*?<span class="panel-lead">(.*?)</span>', pagina, re.S)
         self.assertIn("custo e mandato indisponíveis nesta coleta", _texto(lead.group(1)))
 
-    def test_coleta_separa_quem_nao_tem_vitrine(self):
+    def test_coleta_conta_as_seguradoras_com_fundos_na_planilha(self):
         pagina = self._pagina()
         lead = re.search(r'id="coleta-section">.*?<span class="panel-lead">(.*?)</span>', pagina, re.S)
-        self.assertEqual(
-            _texto(lead.group(1)),
-            "2 de 2 vitrines públicas com coleta ok; sem vitrine pública de previdência: "
-            "Nu (Nubank) e Banco Inter.",
+        self.assertEqual(_texto(lead.group(1)), "2 de 2 seguradoras com fundos na planilha.")
+
+    def test_coleta_conta_a_seguradora_que_a_planilha_nao_traz(self):
+        bradesco = ShelfSnapshot(
+            platform="bradesco", collected_at=AGORA, strategy=CollectorStrategy.PLANILHA,
+            status=SnapshotStatus.UNAVAILABLE, funds=[], error="sem fundos na planilha",
         )
+        pagina = self._pagina(_relatorio(bradesco))
+        lead = re.search(r'id="coleta-section">.*?<span class="panel-lead">(.*?)</span>', pagina, re.S)
+        self.assertEqual(
+            _texto(lead.group(1)), "2 de 3 seguradoras com fundos na planilha, 1 sem fundos."
+        )
+
+
+class TestPaineisDeMandato(_Base):
+    def _painel(self, pagina: str, ident: str, ate: str) -> str:
+        return _texto(pagina[pagina.index(f'id="{ident}"'):pagina.index(f'id="{ate}"')])
+
+    def test_gaps_por_mandato_com_veredito_esforco_e_seguradoras(self):
+        pagina = self._pagina()
+        painel = self._painel(pagina, "mandatos-section", "comparacao-section")
+        self.assertIn("Gaps por mandato", painel)
+        # Os dois mandatos so do BTG, de gestoras que a XP nao tem.
+        for mandato in ("Mandato 5", "Mandato 6"):
+            self.assertIn(mandato, painel)
+        self.assertIn("gap de gestora", painel)
+        self.assertIn("abrir gestora", painel)
+        self.assertIn("BTG Pactual", painel)
+        # O mandato que a XP tem nao e gap.
+        self.assertNotIn("Mandato 2", painel)
+
+    def test_mesma_estrategia_lado_a_lado(self):
+        pagina = self._pagina()
+        painel = self._painel(pagina, "comparacao-section", "classes-section")
+        self.assertIn("Mesma estratégia", painel)
+        self.assertIn("A XP Seguros contra cada seguradora", painel)
+        for mandato in ("Mandato 0", "Mandato 1"):
+            self.assertIn(mandato, painel)
+        # Os mandatos so da XP ou so do BTG nao entram na comparacao.
+        self.assertNotIn("Mandato 5", painel)
+
+    def test_sem_mandatos_os_paineis_dizem_o_motivo(self):
+        report = _relatorio()
+        report.mandatos = {"available": False, "reason": "planilha de seguradoras não lida"}
+        pagina = self._pagina(report)
+        painel = self._painel(pagina, "mandatos-section", "comparacao-section")
+        self.assertIn("Indisponível nesta coleta: planilha de seguradoras não lida", painel)
+
+    def test_conferencia_da_planilha_no_painel_da_base(self):
+        report = _relatorio()
+        report.mandatos["conferencia"] = {
+            "itens": [], "a_revisar": 2, "informativos": 0, "base_lida": True,
+            "resumo": [{
+                "tipo": "sem_mandato", "gravidade": "revisar",
+                "rotulo": "fundo sem Mandato Mãe Prev.", "contagem": 2,
+                "exemplos": [{"nome": "Fundo X", "origem": "a.xlsx, linha 4"}],
+            }],
+        }
+        pagina = self._pagina(report)
+        base = _texto(pagina[pagina.index('id="base-section"'):pagina.index('id="coleta-section"')])
+        self.assertIn("2 itens a revisar na planilha de seguradoras", base)
+        self.assertIn("Fundo X (a.xlsx, linha 4)", base)
 
 
 class TestNumeros(unittest.TestCase):

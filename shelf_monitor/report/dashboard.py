@@ -678,6 +678,7 @@ def _placar(
     sub_vitrine: dict[str, str] | None = None,
     cabeca_vitrine: str = "fundos",
     casas_sem_vitrine: dict[str, str] | None = None,
+    rotulo_sem_vitrine: str = "sem vitrine pública",
 ) -> str:
     """O placar casa a casa: uma linha por casa, as colunas que decidem.
 
@@ -693,7 +694,8 @@ def _placar(
     (id -> motivo) sao as casas que o modulo SABE nao terem vitrine publica:
     entram no placar mesmo sem snapshot (o `report` le so o ultimo snapshot
     util, e elas nao tem nenhum) e saem como "sem vitrine publica", nao como
-    "coleta indisponivel" - nao houve falha de coleta.
+    "coleta indisponivel" - nao houve falha de coleta. `rotulo_sem_vitrine` troca
+    essa frase (a previdencia diz "sem fundos na planilha").
     """
     base_id, _ = _base(data)
     sem_vitrine = casas_sem_vitrine or {}
@@ -748,7 +750,7 @@ def _placar(
         pid = p["platform_id"]
         vitrine = p.get("listing_funds") or 0
         if pid in sem_vitrine:
-            celulas = [_celula(_SEM, "sem vitrine pública", titulo=sem_vitrine[pid])]
+            celulas = [_celula(_SEM, rotulo_sem_vitrine, titulo=sem_vitrine[pid])]
         elif p.get("status") == "unavailable":
             celulas = [_celula(_SEM, "coleta indisponível", titulo=p.get("error") or "")]
         elif vitrine:

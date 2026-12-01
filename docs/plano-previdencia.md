@@ -7,6 +7,36 @@ foram desmentidas na implementacao, e as correcoes estao marcadas.
 
 Medicoes feitas em 2026-09-22 contra `data/` e contra as vitrines ao vivo.
 
+## Atualizacao de 30/11/2026: comparacao por seguradora e por mandato
+
+O monitor deixou de comparar vitrines e passou a comparar **seguradoras** - XP
+Seguros (a da casa), BTG Pactual, Itau, Brasilprev e Bradesco - pelo **Mandato Mae
+Prev.** de uma planilha mantida a mao (`data/previdencia/entrada/`). Isso fecha a
+pendencia 1 de "Em aberto" abaixo (casar veiculos equivalentes entre seguradoras) e
+aposenta a 4 (o Itau Private, fora do ar desde 28/09/2026). O que as secoes seguintes
+contam - eixo grosso, particao varejo/restrito, resolvedor por nome e referencia do
+custo - continua valendo: o enriquecimento roda sobre o CNPJ da planilha.
+
+Decisoes de 30/11/2026 (premissas confirmadas pelo usuario):
+
+1. A planilha traz CNPJ, nome, seguradora, gestora e mandato; a **gestora da planilha
+   e a da estrategia** em todas as analises (a registrada do FIE e a seguradora).
+2. A planilha fica **fora do git**, como a lista distribuivel; os relatorios
+   derivados seguem versionados.
+3. As vitrines publicas de XP e BTG ficam fora do registro, **nao ligadas** como
+   apoio (taxa, minimo, "fechado para aporte"): eram opcionais e ficam para depois.
+4. Seguradora fora das cinco fica fora da analise e e contada na conferencia.
+
+Veredito por mandato, captacao em % do PL de inicio por seguradora, lista do digest,
+conferencia da base e o que mudou no codigo compartilhado estao em
+`shelf_monitor/README.md`. Testes: `test_previdencia_base.py`,
+`test_previdencia_mandatos.py` (cenario em `tests/mandatos_apoio.py`) e
+`test_previdencia_mandatos_superficies.py`; suite de 1.089 testes, todos OK.
+
+**Em aberto desta etapa:** calibrar `FAIXA_EM_LINHA_PP` (1,0 pp, sem medicao propria)
+com a planilha real; validar a paleta de Brasilprev e Bradesco; decidir se as
+vitrines publicas voltam como apoio.
+
 ## Premissa
 
 Filtrar o monitor de fundos nao resolve. Em 2026-09-20, fundos de previdencia

@@ -14,6 +14,9 @@ Quem lesse um modulo e fosse para o outro levava a definicao errada junto.
 """
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
+
 # --- cobertura: quanto da VITRINE precisa ter respondido para a casa entrar --
 
 # Com meia vitrine casada, a soma descreve a amostra que casou, nao a vitrine.
@@ -40,6 +43,30 @@ MIN_AMOSTRA_CATEGORIA = 20
 
 # Vitrine menor que isto nao e vitrine: e o que sobrou de uma coleta parcial.
 MIN_VITRINE = 30
+
+# A seguradora de previdencia nao e vitrine de site: e a lista de veiculos que a
+# planilha de seguradoras atribui a ela, e Brasilprev e Bradesco podem ter
+# poucas dezenas. Com 30, a casa sairia da captacao e os veiculos dela do
+# mandato. Abaixo de 5 a leitura por categoria ja nao existe de qualquer jeito
+# (`_MIN_CATEGORY_FUNDS`).
+MIN_VITRINE_PREVIDENCIA = 5
+
+_VITRINE_MINIMA_SOBREPOSTA: list[int] = []
+
+
+def vitrine_minima() -> int:
+    """O minimo de fundos de uma vitrine na execucao: o do modulo, se ele trocou."""
+    return _VITRINE_MINIMA_SOBREPOSTA[-1] if _VITRINE_MINIMA_SOBREPOSTA else MIN_VITRINE
+
+
+@contextmanager
+def vitrine_minima_sobreposta(minimo: int) -> Iterator[None]:
+    """Troca o minimo da vitrine enquanto o bloco roda - e o devolve ao sair."""
+    _VITRINE_MINIMA_SOBREPOSTA.append(minimo)
+    try:
+        yield
+    finally:
+        _VITRINE_MINIMA_SOBREPOSTA.pop()
 
 # Fundos comparaveis de uma classe (nivel 1 da ANBIMA) numa casa para o custo
 # da classe ter indice. Medido em 16/10/2026: renda fixa, multimercados e acoes

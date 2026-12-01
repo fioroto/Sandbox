@@ -210,6 +210,9 @@ class Config:
     prefixo_arquivo = "prateleiras"
     rotulo_assunto = "Monitor de fundos"
     mensagem_commit = "data: snapshot do monitor de prateleiras"
+    # O titulo da secao de entradas e saidas do digest: a previdencia compara a
+    # planilha de seguradoras, nao vitrines de site.
+    titulo_das_vitrines = "Vitrines: entradas e saídas"
     # Blocos analiticos sem sentido no dominio do modulo: (chave, motivo), com
     # as chaves de models (BLOCO_COTISTAS, BLOCO_CNPJ). No monitor de fundos,
     # nenhum; a previdencia declara os dela.

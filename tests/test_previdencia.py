@@ -39,14 +39,21 @@ from shelf_monitor.models import (
     SnapshotStatus,
 )
 from shelf_monitor.normalize import name_slug
-from shelf_monitor.previdencia.coletores import COLETORES, construir_coletor
+from shelf_monitor.previdencia.coletores import (
+    COLETORES,
+    construir_coletor,
+    construir_coletor_de_vitrine,
+)
 from shelf_monitor.previdencia.coletores import btg as coletor_btg
 from shelf_monitor.previdencia.coletores import itau as coletor_itau
 from shelf_monitor.previdencia.coletores import xp as coletor_xp
+from shelf_monitor.previdencia.coletores.planilha import PlanilhaCollector
 from shelf_monitor.previdencia.coletores.sem_vitrine import SemVitrineCollector
 from shelf_monitor.previdencia.config import (
+    CASAS_EXTRAS,
     PLATAFORMAS,
     ROTULOS_PROPRIOS,
+    VITRINES_PUBLICAS,
     ConfigPrevidencia,
 )
 from shelf_monitor.previdencia.eixo import (
@@ -95,12 +102,18 @@ class TestConfigPrevidencia(unittest.TestCase):
 
     def test_snapshots_e_relatorios_ficam_em_pasta_propria(self):
         config = ConfigPrevidencia(data_dir=self._tmp.name)
-        self.assertEqual(config.snapshots_dir, self.raiz / "previdencia" / "snapshots")
+        # As fotos da planilha ficam a parte das vitrines de antes de 30/11/2026:
+        # o diff compara a planilha com a planilha.
+        self.assertEqual(
+            config.snapshots_dir, self.raiz / "previdencia" / "seguradoras" / "snapshots"
+        )
         self.assertEqual(config.reports_dir, self.raiz / "previdencia" / "reports")
         self.assertEqual(
             config.platform_snapshots_dir("btg"),
-            self.raiz / "previdencia" / "snapshots" / "btg",
+            self.raiz / "previdencia" / "seguradoras" / "snapshots" / "btg",
         )
+        self.assertEqual(config.base_dir, self.raiz / "previdencia" / "entrada")
+        self.assertEqual(config.base_modelo_path, self.raiz / "previdencia" / "modelo.csv")
 
     def test_base_de_mercado_e_cache_sao_os_do_modulo_de_fundos(self):
         previdencia = ConfigPrevidencia(data_dir=self._tmp.name)
@@ -117,18 +130,36 @@ class TestConfigPrevidencia(unittest.TestCase):
         self.assertEqual(fundos.prefixo_arquivo, "prateleiras")
         self.assertEqual(fundos.rotulo_assunto, "Monitor de fundos")
 
-    def test_casas_mantem_os_ids_do_modulo_de_fundos(self):
+    def test_as_casas_sao_as_cinco_seguradoras_na_ordem_do_pedido(self):
+        # A da casa primeiro, depois BTG, Itau, Brasilprev e Bradesco.
+        self.assertEqual(list(PLATAFORMAS), ["xp", "btg", "itau", "brasilprev", "bradesco"])
+        self.assertEqual(PLATAFORMAS["xp"].label, "XP Seguros")
+
+    def test_casas_que_ja_existem_mantem_o_id_do_modulo_de_fundos(self):
         # Mesmo id = mesma cor no grafico, mesma ordem canonica e a XP como
         # baseline (aggregate procura o baseline em PLATFORMS pelo id).
-        self.assertEqual(set(PLATAFORMAS), set(PLATFORMS))
+        self.assertTrue(set(PLATAFORMAS) & set(PLATFORMS) == {"xp", "btg", "itau"})
         self.assertTrue(PLATFORMS["xp"].is_baseline)
+        # As que o modulo de fundos nao conhece entram so durante a execucao.
+        self.assertEqual(CASAS_EXTRAS, ("brasilprev", "bradesco"))
+        self.assertNotIn("brasilprev", PLATFORMS)
+        self.assertNotIn("bradesco", PLATFORMS)
 
-    def test_platform_devolve_copia_da_vitrine_de_previdencia(self):
+    def test_toda_seguradora_le_a_planilha_e_conta_como_vitrine(self):
+        for platform_id, cfg in PLATAFORMAS.items():
+            with self.subTest(platform_id=platform_id):
+                self.assertEqual(cfg.strategies, [CollectorStrategy.PLANILHA])
+                self.assertTrue(cfg.declara_vitrine)
+
+    def test_platform_devolve_copia(self):
         config = ConfigPrevidencia(data_dir=self._tmp.name)
         itau = config.platform("itau")
-        self.assertIn("privatebank", itau.shelf_url)
-        itau.shelf_url = "https://outro"
-        self.assertIn("privatebank", config.platform("itau").shelf_url)
+        notas = itau.notes
+        itau.notes = "outra"
+        self.assertEqual(config.platform("itau").notes, notas)
+
+    def test_a_vitrine_aposentada_do_itau_segue_configuravel(self):
+        self.assertIn("privatebank", VITRINES_PUBLICAS["itau"].shelf_url)
 
     def test_toda_casa_declara_estrategia(self):
         # BaseCollector le strategies[0] para o snapshot; lista vazia quebrava.
@@ -141,9 +172,14 @@ class TestRotulos(unittest.TestCase):
     def test_itau_e_so_itau_nos_dois_modulos(self):
         """Ate 15/10/2026 a previdencia rotulava "Itaú Private"; desde entao o
         nome e so "Itaú", como no modulo de fundos (pedido do usuario)."""
-        self.assertEqual(ROTULOS_PROPRIOS, {})
         self.assertEqual(PLATFORMS["itau"].label, "Itaú")
         self.assertEqual(ConfigPrevidencia().platform("itau").label, "Itaú")
+        # So o que difere do modulo de fundos (a XP e "XP Seguros") ou que ele nao
+        # tem (as seguradoras novas) vira rotulo proprio.
+        self.assertEqual(
+            ROTULOS_PROPRIOS,
+            {"xp": "XP Seguros", "brasilprev": "Brasilprev", "bradesco": "Bradesco"},
+        )
 
     def test_rotulo_proprio_vale_so_durante_o_bloco(self):
         self.assertEqual(rotulo_da_casa("itau"), PLATFORMS["itau"].label)
@@ -612,7 +648,7 @@ class TestColetorItauSemMerge(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             config = ConfigPrevidencia(data_dir=tmp)
-            coletor = construir_coletor(config, "itau")
+            coletor = construir_coletor_de_vitrine(config, "itau")
             resposta = mock.Mock(content=html, encoding="ISO-8859-1")
             with mock.patch.object(coletor_itau, "get", return_value=resposta):
                 snapshot = coletor.collect()
@@ -670,16 +706,30 @@ class TestColetoresRegistro(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.config = ConfigPrevidencia(data_dir=self._tmp.name)
 
-    def test_toda_casa_tem_coletor(self):
+    def test_toda_seguradora_tem_o_coletor_da_planilha(self):
         self.assertEqual(set(COLETORES), set(PLATAFORMAS))
-        self.assertIsInstance(
-            construir_coletor(self.config, "btg"), coletor_btg.BtgPrevidenciaCollector
-        )
+        for platform_id in PLATAFORMAS:
+            self.assertIsInstance(construir_coletor(self.config, platform_id), PlanilhaCollector)
         with self.assertRaises(KeyError):
             construir_coletor(self.config, "safra")
+        # Nu e Inter nao sao seguradoras do modulo.
+        with self.assertRaises(KeyError):
+            construir_coletor(self.config, "nu")
 
-    def test_casa_sem_vitrine_sai_indisponivel_com_o_motivo_sem_rede(self):
-        coletor = construir_coletor(self.config, "nu")
+    def test_sem_planilha_a_coleta_sai_indisponivel_com_o_motivo_sem_rede(self):
+        coletor = construir_coletor(self.config, "xp")
+        with mock.patch.object(coletor.session, "get") as get:
+            snapshot = coletor.collect()
+        get.assert_not_called()
+        self.assertEqual(snapshot.status, SnapshotStatus.UNAVAILABLE)
+        self.assertIn("nenhuma planilha", snapshot.error)
+        self.assertIn("modelo.csv", snapshot.error)
+
+    def test_as_vitrines_publicas_ficam_fora_do_registro_mas_funcionam(self):
+        self.assertIsInstance(
+            construir_coletor_de_vitrine(self.config, "btg"), coletor_btg.BtgPrevidenciaCollector
+        )
+        coletor = construir_coletor_de_vitrine(self.config, "nu")
         self.assertIsInstance(coletor, SemVitrineCollector)
         with mock.patch.object(coletor.session, "get") as get:
             snapshot = coletor.collect()
@@ -745,6 +795,94 @@ class TestPipelinePrevidencia(unittest.TestCase):
         self.assertNotIn('id="gaps-section"', dashboard)
         # O modulo de fundos nao foi tocado.
         self.assertFalse((Path(self._tmp.name) / "reports").exists())
+
+    def _planilha(self, *linhas: str) -> None:
+        (self.config.base_dir / "base.csv").write_text(
+            "CNPJ do fundo;Nome do fundo;Seguradora;Gestora;Mandato Mãe Prev.\n"
+            + "\n".join(linhas) + "\n",
+            encoding="utf-8",
+        )
+
+    def test_da_planilha_ao_relatorio_com_os_mandatos(self):
+        """Ponta a ponta, offline: a planilha vira o snapshot de cada seguradora, o
+        relatorio ganha o bloco de mandatos e as superficies o desenham."""
+        from openpyxl import load_workbook
+
+        from shelf_monitor import main as main_mod
+        from shelf_monitor.main import collect_platforms
+        from shelf_monitor.previdencia.cli import construir_relatorio, renderizar
+
+        self._planilha(
+            "11111111000191;Fundo Alfa XP;XP Seguros;Alfa Capital;Alfa Prev",
+            "22222222000191;Fundo Alfa BTG;BTG Pactual;Alfa Capital;Alfa Prev",
+            "33333333000191;Fundo Beta BTG;BTG Pactual;Beta Asset;Beta Prev",
+            "44444444000191;Fundo Gama Itau;Itaú;Gama Gestão;Gama Prev",
+            "55555555000191;Fundo Icatu;Icatu;Icatu Asset;Icatu Prev",
+        )
+        with rotulos_sobrepostos(ROTULOS_PROPRIOS, CASAS_EXTRAS):
+            snapshots = collect_platforms(
+                self.config, list(PLATAFORMAS), construtor=construir_coletor
+            )
+            with mock.patch.object(main_mod, "attach_retail_flow"), \
+                    mock.patch.object(main_mod, "attach_performance"), \
+                    mock.patch.object(main_mod, "attach_custo_e_mandato"):
+                report = construir_relatorio(self.config, snapshots)
+                falhas = renderizar(self.config, report)
+
+        self.assertEqual(falhas, [])
+        por_casa = {s.platform: s for s in snapshots}
+        self.assertEqual(
+            {pid: len(s.funds) for pid, s in por_casa.items()},
+            {"xp": 1, "btg": 2, "itau": 1, "brasilprev": 0, "bradesco": 0},
+        )
+        self.assertEqual(por_casa["bradesco"].status, SnapshotStatus.UNAVAILABLE)
+        # O snapshot de cada seguradora vai para a pasta da planilha, a parte das vitrines.
+        self.assertTrue(list((self.config.snapshots_dir / "btg").glob("*.json")))
+
+        bloco = report.mandatos
+        self.assertTrue(bloco["available"])
+        self.assertEqual(
+            (bloco["funil"]["mandatos"], bloco["funil"]["em_comum"], bloco["funil"]["gaps"]),
+            (3, 1, 2),
+        )
+        # A gestora da planilha, e nao a registrada do FIE, e a da estrategia.
+        self.assertEqual(
+            {f.extra.get("gestor_estrategia") for f in por_casa["btg"].funds},
+            {"Alfa Capital", "Beta Asset"},
+        )
+        # A seguradora fora das cinco nao entrou, e a conferencia a conta.
+        self.assertEqual(bloco["base"]["total"], 4)
+        self.assertEqual(len(bloco["base"]["ignoradas"]), 1)
+        self.assertTrue(
+            any(i["tipo"] == "seguradora_fora" for i in bloco["conferencia"]["itens"])
+        )
+
+        hoje = report.generated_at.date().isoformat()
+        digest = (self.config.reports_dir / f"digest-{hoje}.md").read_text(encoding="utf-8")
+        self.assertIn("## Gaps por mandato", digest)
+        livro = load_workbook(self.config.reports_dir / f"previdencia-{hoje}.xlsx")
+        for aba in ("Mandatos", "Mesma estratégia", "Conferência da base"):
+            self.assertIn(aba, livro.sheetnames)
+        dashboard = (self.config.reports_dir / "dashboard.html").read_text(encoding="utf-8")
+        self.assertIn('id="mandatos-section"', dashboard)
+        self.assertIn("XP Seguros", dashboard)
+
+    def test_sem_planilha_o_relatorio_sai_e_o_bloco_diz_o_motivo(self):
+        from shelf_monitor import main as main_mod
+        from shelf_monitor.main import collect_platforms
+        from shelf_monitor.previdencia.cli import construir_relatorio, renderizar
+
+        with rotulos_sobrepostos(ROTULOS_PROPRIOS, CASAS_EXTRAS):
+            snapshots = collect_platforms(
+                self.config, list(PLATAFORMAS), construtor=construir_coletor
+            )
+            with mock.patch.object(main_mod, "attach_retail_flow"), \
+                    mock.patch.object(main_mod, "attach_performance"), \
+                    mock.patch.object(main_mod, "attach_custo_e_mandato"):
+                report = construir_relatorio(self.config, snapshots)
+                renderizar(self.config, report)
+        self.assertFalse(report.mandatos["available"])
+        self.assertIn("nenhuma planilha", report.mandatos["reason"])
 
     def test_ganchos_rodam_depois_do_enriquecimento(self):
         from shelf_monitor import main as main_mod
@@ -839,11 +977,90 @@ class TestCli(unittest.TestCase):
         from shelf_monitor.previdencia.cli import criar_parser
 
         parser = criar_parser()
-        for comando in ("run", "collect", "report", "insights"):
+        for comando in ("run", "collect", "report", "insights", "conferir"):
             with self.subTest(comando=comando):
                 args = parser.parse_args([comando, "--platform", "btg"])
                 self.assertEqual(args.platforms, ["btg"])
                 self.assertTrue(callable(args.func))
+
+    def test_so_as_cinco_seguradoras_sao_casas(self):
+        from shelf_monitor.previdencia.cli import criar_parser
+
+        parser = criar_parser()
+        for casa in ("xp", "btg", "itau", "brasilprev", "bradesco"):
+            self.assertEqual(parser.parse_args(["run", "--platform", casa]).platforms, [casa])
+        with self.assertRaises(SystemExit):
+            with mock.patch("sys.stderr"):
+                parser.parse_args(["run", "--platform", "nu"])
+
+
+class TestConferir(unittest.TestCase):
+    """`conferir`: a planilha lida e cruzada com a CVM, sem coletar nem gravar."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+
+    def _rodar(self, *linhas: str) -> tuple[int, str]:
+        import contextlib
+        import io
+
+        from shelf_monitor.previdencia import cli
+
+        config = ConfigPrevidencia(data_dir=self._tmp.name)
+        config.ensure_dirs()
+        (config.base_dir / "base.csv").write_text(
+            "CNPJ do fundo;Nome do fundo;Seguradora;Gestora;Mandato Mãe Prev.\n"
+            + "\n".join(linhas) + "\n",
+            encoding="utf-8",
+        )
+        saida = io.StringIO()
+        with contextlib.redirect_stdout(saida):
+            codigo = cli.main(["conferir", "--data-dir", self._tmp.name])
+        return codigo, saida.getvalue()
+
+    def test_planilha_limpa_sai_zero(self):
+        codigo, texto = self._rodar(
+            "11111111000191;Fundo Alfa;XP Seguros;Alfa Capital;Alfa Prev",
+            "22222222000191;Fundo Alfa BTG;BTG Pactual;Alfa Capital;Alfa Prev",
+        )
+        self.assertEqual(codigo, 0, texto)
+        self.assertIn("Base de seguradoras: 2 fundos em 1 mandatos", texto)
+
+    def test_item_a_revisar_sai_um_e_cita_a_linha(self):
+        codigo, texto = self._rodar(
+            "11111111000191;Fundo Alfa;XP Seguros;Alfa Capital;Alfa Prev",
+            "22222222000191;Fundo sem mandato;BTG Pactual;Alfa Capital;",
+        )
+        self.assertEqual(codigo, 1)
+        self.assertIn("base.csv, linha 3", texto)
+        self.assertIn("sem Mandato Mãe Prev.", texto)
+
+    def test_nao_grava_snapshot_nem_relatorio(self):
+        self._rodar("11111111000191;Fundo Alfa;XP Seguros;Alfa Capital;Alfa Prev")
+        previdencia = Path(self._tmp.name) / "previdencia"
+        self.assertEqual(list(previdencia.rglob("*.json")), [])
+        self.assertEqual(list((previdencia / "reports").glob("*")), [])
+
+    def test_cria_a_pasta_e_o_modelo_na_primeira_vez(self):
+        from shelf_monitor.previdencia import cli
+
+        config = ConfigPrevidencia(data_dir=self._tmp.name)
+        cli.apresentar_base(config)
+        self.assertTrue(config.base_dir.is_dir())
+        self.assertTrue(config.base_modelo_path.is_file())
+
+    def test_sem_planilha_sai_um_e_diz_onde_soltar(self):
+        import contextlib
+        import io
+
+        from shelf_monitor.previdencia import cli
+
+        saida = io.StringIO()
+        with contextlib.redirect_stdout(saida):
+            codigo = cli.main(["conferir", "--data-dir", self._tmp.name])
+        self.assertEqual(codigo, 1)
+        self.assertIn("nenhuma planilha na pasta", saida.getvalue())
 
 
 if __name__ == "__main__":

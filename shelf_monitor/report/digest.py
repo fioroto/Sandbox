@@ -53,6 +53,7 @@ from shelf_monitor.models import (
 from shelf_monitor.normalize import format_cnpj
 from shelf_monitor.previdencia_fora import nota_previdencia
 from shelf_monitor.report.shared import (
+    casas_extras,
     movimentos_de_vitrine,
     movimentos_do_run,
     rotulo_da_casa,
@@ -143,6 +144,7 @@ from shelf_monitor.report.digest_visao import (
     edicao_do_digest,
     montar_visao,
 )
+from shelf_monitor.report.mandatos import html_mandatos, md_mandatos
 from shelf_monitor.report.oportunidade import CAPTACAO_MINIMA_NA_SEMANA, da_para_trazer
 
 # O corte de captacao da semana da lista de gaps, por extenso ("R$ 10 MM").
@@ -238,6 +240,11 @@ def _casas_curtas(casas: list[str]) -> str:
     saida = []
     for casa in casas:
         pid = casa if casa in PLATFORMS else por_rotulo.get(casa)
+        if pid is None and casa in casas_extras():
+            # Casa que so o modulo conhece (Brasilprev e Bradesco na previdencia):
+            # o id vira o rotulo do modulo.
+            saida.append(_platform_label(casa))
+            continue
         rotulo = _platform_label(pid) if pid else casa
         padrao = pid is not None and rotulo == PLATFORMS[pid].label
         saida.append(_CASA_CURTA.get(pid, rotulo) if padrao else rotulo)
@@ -2179,10 +2186,16 @@ def render_markdown(
     if alerta:
         lines += [f"**{alerta}**", ""]
 
-    lines += _md_oportunidade(visao)
+    # Na previdencia o gap por CNPJ nao se aplica (cada seguradora tem o proprio
+    # veiculo): no lugar da oportunidade de grade entram os gaps por mandato, a
+    # captacao na mesma estrategia e a base de seguradoras.
+    if recortado.mandatos is not None:
+        lines += md_mandatos(recortado.mandatos)
+    else:
+        lines += _md_oportunidade(visao)
     lines += _md_ritmo(visao)
 
-    lines += ["## Vitrines: entradas e saídas", ""]
+    lines += [f"## {identidade.titulo_das_vitrines}", ""]
     urls = _urls_das_vitrines(fontes_config, recortado)
     for diff in recortado.shelf_diffs:
         lines += _md_shelf_section(
@@ -2278,17 +2291,21 @@ def _montador_do_html(report: RunReport, config: Config | None, edicao: str | No
             if omitidas else ""
         )
         mensal = _html_performance_section(recortado, omitir) if visao.mensal else ""
+        oportunidade = (
+            html_mandatos(recortado.mandatos)
+            if recortado.mandatos is not None else _html_oportunidade(visao, omitir)
+        )
         corpo = f"""
   <p style="{_RETRANCA}font-weight:700;margin:0 0 14px;padding:0;border:0;">{_TRACO}{_esc(identidade.descricao_relatorio)}</p>
   <h1 style="font-size:28px;line-height:32px;font-weight:800;letter-spacing:-0.02em;color:{TINTA};margin:0 0 8px;">{_esc(identidade.titulo_relatorio)}</h1>
   <p style="font-size:14px;line-height:20px;color:{TINTA_2};margin:0 0 18px;">{_esc(_linha_do_cabecalho(visao, generated))}</p>
   {lede}
 
-  {_html_oportunidade(visao, omitir)}
+  {oportunidade}
 
   {_html_ritmo(visao, omitir)}
 
-  {_secao("Vitrines: entradas e saídas")}
+  {_secao(_esc(identidade.titulo_das_vitrines))}
   {vitrines}
 
   {mensal}

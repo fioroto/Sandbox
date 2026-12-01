@@ -65,7 +65,7 @@ from shelf_monitor.classify import (
     eh_estruturado,
     label_nivel1,
 )
-from shelf_monitor.enrich import KEY_EXCLUSIVO, KEY_PUBLICO
+from shelf_monitor.enrich import KEY_EXCLUSIVO, KEY_GESTOR_ESTRATEGIA, KEY_PUBLICO
 from shelf_monitor.models import AssetClass, FundOffer, ShelfSnapshot
 from shelf_monitor.normalize import classify_asset_class, name_slug, normalize_text
 from shelf_monitor.report.competitive import KEY_CATEGORIA_GROSSA
@@ -79,6 +79,14 @@ KEY_NOME_REGISTRO = "nome_registro"
 # XP pelos `plans[].insurer` (varias, separadas por ", "), BTG pelo
 # `pension.partner`. O Itau Private nao publica.
 KEY_SEGURADORA = "seguradora"
+
+# O que a planilha de seguradoras (`previdencia.base`) grava em `extra`: o Mandato
+# Mae Prev., a gestora da ESTRATEGIA (a registrada do FIE e a seguradora ou a asset
+# dela), a linha de onde vieram e o aviso de nome cortado.
+KEY_MANDATO = "mandato_prev"
+KEY_GESTORA_BASE = "gestora_base"
+KEY_LINHA_BASE = "linha_base"
+KEY_NOME_TRUNCADO = "nome_truncado"
 
 # Para onde vao as marcas de VEICULO que a regra de varejo nao deve ler aqui.
 KEY_EXCLUSIVO_VEICULO = "exclusivo_veiculo_cvm"
@@ -143,6 +151,12 @@ def ajustar_previdencia(snapshots: list[ShelfSnapshot]) -> dict[str, int]:
         for oferta in snapshot.funds:
             if _neutralizar_marcas_de_veiculo(oferta):
                 contagem["marcas_de_veiculo_neutralizadas"] += 1
+            # A gestora da estrategia, dita pela planilha, vale em todas as
+            # analises (`aggregate._offer_manager` le esta chave primeiro): a
+            # registrada do FIE e a seguradora ou a asset dela.
+            if oferta.extra.get(KEY_GESTORA_BASE):
+                oferta.extra[KEY_GESTOR_ESTRATEGIA] = oferta.extra[KEY_GESTORA_BASE]
+                contagem["gestora_da_estrategia_pela_planilha"] += 1
             categoria = oferta.extra.get(KEY_CATEGORIA)
             if not categoria or categoria == CATEGORIA_ESTRUTURADO:
                 continue

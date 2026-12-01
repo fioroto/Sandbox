@@ -54,14 +54,14 @@ from shelf_monitor.storage import load_shelf_snapshot, shelf_snapshot_dates
 from shelf_monitor.texto import contagem
 from shelf_monitor.report.shared import (
     MIN_AMOSTRA_TICKET,
-    MIN_VITRINE,
     SOBRE_INDICE,
     SUB_INDICE,
+    vitrine_minima,
 )
 
-# Abaixo disto a vitrine nao sustenta leitura de posicionamento: um punhado de
-# fundos destacados na home nao e a prateleira da casa.
-_MIN_VITRINE = MIN_VITRINE
+# O minimo da vitrine (`limiares.MIN_VITRINE`, trocavel pelo modulo de
+# previdencia): abaixo dele a vitrine nao sustenta leitura de posicionamento,
+# um punhado de fundos destacados na home nao e a prateleira da casa.
 
 # Fracao minima de um campo preenchido para a metrica daquele campo valer. Com
 # 30% de cobertura a mediana descreve o terco que foi publicado, nao a vitrine.
@@ -336,10 +336,11 @@ def vitrine_snapshots(snapshots: list[ShelfSnapshot]) -> tuple[dict[str, list[Fu
                 ),
             })
             continue
-        if len(listing) < _MIN_VITRINE:
+        minimo = vitrine_minima()
+        if len(listing) < minimo:
             excluded.append({
                 "platform_id": snapshot.platform, "label": label,
-                "reason": f"vitrine com {len(listing)} fundos, abaixo do mínimo de {_MIN_VITRINE}",
+                "reason": f"vitrine com {len(listing)} fundos, abaixo do mínimo de {minimo}",
             })
             continue
         usable[snapshot.platform] = listing

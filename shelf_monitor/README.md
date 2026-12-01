@@ -479,12 +479,13 @@ mensal que o etf-monitor grava: aponte `SHELF_ETF_CAPTACAO_CSV` para o
 
 ## Monitor de previdencia (`shelf_monitor.previdencia`)
 
-Modulo independente: as vitrines de PGBL/VGBL de cada casa, com pastas proprias
-em `data/previdencia/` e o mesmo pipeline do monitor de fundos - snapshot, diff,
+Modulo independente: o PGBL/VGBL das seguradoras, com pastas proprias em
+`data/previdencia/` e o mesmo pipeline do monitor de fundos - snapshot, diff,
 enriquecimento, captacao, rentabilidade, mandato, custo, e as quatro
 superficies (digest, dashboard, deck e planilha).
 
 ```
+python -m shelf_monitor.previdencia conferir    # confere a planilha de seguradoras
 python -m shelf_monitor.previdencia run         # coleta, diff e relatorios
 python -m shelf_monitor.previdencia collect     # so a coleta
 python -m shelf_monitor.previdencia report      # re-renderiza dos snapshots
@@ -495,9 +496,100 @@ O `run_monitor.bat` roda a previdencia depois de fundos, com o codigo de saida
 de cada um reportado em separado. Nao ha radar CVM no modulo: ele acompanha
 registros de fundos das gestoras da watchlist e continua no `run` de fundos.
 
-Filtrar o monitor de fundos nao servia: em 2026-09-20 nenhuma vitrine de fundos
-trazia fundo de previdencia com `on_listing=True`. As casas vendem previdencia
-em paginas proprias.
+### Comparacao por seguradora e por mandato (desde 30/11/2026)
+
+As casas do modulo sao as seguradoras - **XP Seguros** (a da casa), BTG Pactual,
+Itau, Brasilprev e Bradesco -, e a unidade de comparacao e o **Mandato Mae
+Prev.**, nao o CNPJ. Nao ha listagem publica que permita comparar as cinco, e cada
+seguradora distribui pelo proprio veiculo (FIE): o mesmo gestor e a mesma
+estrategia tem CNPJ diferente em cada uma. A base e uma planilha mantida a mao.
+
+**A planilha** (`data/previdencia/entrada/`, fora do git; o cabecalho esta em
+`data/previdencia/modelo.csv`). Uma linha por veiculo:
+
+| coluna | o que e |
+|---|---|
+| CNPJ do fundo | o do veiculo (FIE), com ou sem mascara |
+| Nome do fundo | como a pessoa o ve; o do cadastro da CVM vale quando o CNPJ resolve |
+| Seguradora | XP Seguros, BTG Pactual, Itau, Brasilprev ou Bradesco (apelidos em `config.APELIDOS_DA_SEGURADORA`) |
+| Gestora | a da ESTRATEGIA, nao a registrada do FIE (que e a seguradora ou a asset dela) |
+| Mandato Mae Prev. | normaliza: veiculos de seguradoras diferentes com o mesmo mandato sao a mesma estrategia |
+
+Aceita `.xlsx` (toda aba com cabecalho reconhecivel, que pode estar abaixo de um
+titulo), `.csv` e `.tsv` (a colagem do Excel). As colunas sao achadas por trecho do
+nome ("ExeCNPJ" e a coluna do CNPJ). Linha recusada - sem CNPJ, CNPJ invalido,
+seguradora ambigua, CNPJ ja usado em outra seguradora ou outro mandato - e
+listada com arquivo, linha e motivo; seguradora fora das cinco (Icatu, Zurich) fica
+fora da analise e e contada.
+
+`conferir` le a planilha, cruza com o cadastro da CVM e lista o que revisar, sem
+coletar nem gravar nada (sai 1 se ha item a revisar). Os itens que mudam o
+resultado: linha recusada, fundo sem mandato, mandato com mais de uma gestora, nome
+que sugere outro mandato (heuristica estreita: so mandatos da mesma gestora, so quando
+o nome traz a palavra que distingue o OUTRO mandato), CNPJ fora do cadastro, fundo
+fora de funcionamento normal e fundo sem informe diario. Informativos: seguradora
+fora das cinco, nome cortado e classe sem o rotulo de previdencia no cadastro (~4% dos
+FIEs do BTG). A conferencia nunca bloqueia: a analise roda com a planilha como esta.
+
+**Os mandatos** (`previdencia/mandatos.py`, desenhados por `report/mandatos.py`).
+Cada mandato recebe um veredito contra a XP Seguros:
+
+| veredito | quando | esforco |
+|---|---|---|
+| em comum | a XP e ao menos outra seguradora tem | compara a captacao |
+| exclusivo da XP | so a XP tem | diferencial |
+| gap de estrategia | outras tem, a XP nao, e a gestora ja esta na XP | inclusao operacional |
+| gap de gestora | idem, e a gestora nao esta na XP | abrir gestora |
+| sem gestora | idem, e a planilha nao diz a gestora | gestora nao identificada |
+| produto do concorrente | a gestora e do grupo de TODAS as seguradoras que o oferecem | fora da conta |
+
+"Do grupo de todas": se uma seguradora de fora do grupo da gestora distribui o
+mandato, e arquitetura aberta e a XP tambem pode distribuir. A regra do monitor de
+fundos marca produto proprio se UMA casa for do grupo; com quatro concorrentes isso
+tiraria dos gaps um mandato que BTG e Itau distribuem como terceiros.
+
+**A captacao** e a do fundo no informe diario da CVM e, em previdencia, e
+atribuivel: o cotista unico do FIE e a seguradora, entao o fluxo do veiculo e o dos
+planos dela. O mandato soma os veiculos de cada seguradora (sem o movimento
+estrutural) e compara a captacao em % do PL de inicio, nos 3 meses e na semana de
+referencia, com as datas de cada janela. A XP capta *menos*, *mais* ou *em linha*
+que a mediana das outras seguradoras que tem o mandato; **`FAIXA_EM_LINHA_PP` = 1,0
+ponto percentual** e a unica constante sem medicao propria (o BTG captou +2,0% do PL
+e a XP +0,0% nos 3 meses de 25/09) - calibrar na primeira execucao com a planilha
+real. O gap entra na lista do digest pelo criterio do digest de fundos: capta nos
+3 meses, ritmo da semana acelerando e mais de R$ 10 MM na semana.
+
+Nas superficies: digest (gaps por mandato, mesma estrategia, base de seguradoras),
+dashboard (os paineis de mandato e a conferencia), planilha (abas `Mandatos`,
+`Gaps por mandato`, `Mesma estrategia`, `Veiculos por mandato` e `Conferencia da
+base`) e deck (dois slides). Os snapshots das seguradoras ficam em
+`data/previdencia/seguradoras/snapshots/`, a parte das vitrines de antes desta data -
+o primeiro `run` e a linha de base do diff.
+
+**O que mudou no codigo compartilhado**, sempre com o padrao de antes:
+`CollectorStrategy.PLANILHA` (conta como vitrine), `RunReport.mandatos`,
+`Config.titulo_das_vitrines`, `rotulos_sobrepostos(casas_extras=)` (Brasilprev e
+Bradesco nao existem no registro de fundos), `vitrine_minima_sobreposta` (5 veiculos
+por seguradora, nao 30), `PlatformCollector` com a estrategia nova, e as cores das
+duas casas novas (CSS, JS e `estilo.py`). Verificado em 30/11/2026 com a mesma
+entrada nas duas arvores: digest (md e html), planilha e deck de fundos identicos; o
+dashboard de fundos so ganha as duas variaveis `--casa-*` e as duas casas no JS.
+
+**Pendencias.** As cores de Brasilprev (teal) e Bradesco (magenta) nao sao as de
+marca - o amarelo e o azul do BB colidem com XP e BTG, o vermelho do Bradesco com o
+Itau - e nao passaram pelo validador de paleta. As vitrines publicas da XP e do BTG
+(abaixo) poderiam apoiar a planilha com taxa, minimo e "fechado para aporte"; nao
+foram ligadas. O Itau Private saiu do registro (a pagina esta fora do ar desde
+28/09/2026), com o coletor, a cota (`cota.py`) e os testes mantidos.
+
+### As vitrines publicas (aposentadas em 30/11/2026)
+
+Os coletores abaixo saem do registro (`coletores.COLETORES`) e ficam em
+`coletores.COLETORES_DE_VITRINE`, com as configuracoes em `config.VITRINES_PUBLICAS`.
+
+Filtrar o monitor de fundos nao servia (e por isso o monitor e separado): em
+2026-09-20 nenhuma vitrine de fundos trazia fundo de previdencia com
+`on_listing=True`. As casas vendem previdencia em paginas proprias.
 
 | Casa | Vitrine | Via | Fundos (2026-09-22) | CNPJ |
 |---|---|---|---|---|
@@ -589,10 +681,9 @@ e o DOM que o JS desenha, identico).
 
 ### Limites conhecidos
 
-- **Sem comparacao de oferta entre seguradoras.** Com gaps e exclusivos por CNPJ
-  suprimidos, o bloco de gestoras e o que compara de verdade (37 gestoras em
-  comum entre XP e BTG); casar veiculos equivalentes entre seguradoras e
-  trabalho a fazer.
+- **Gaps e exclusivos por CNPJ seguem suprimidos.** A comparacao de oferta entre
+  seguradoras passou a ser por mandato (acima); o gap por CNPJ mediria o veiculo.
+  Quem alimenta o mandato e a planilha: sem ela, o bloco diz o motivo.
 - **Custo fica abaixo do piso de cobertura.** A referencia agora existe, mas a
   taxa do proprio fundo no extrato da CVM falta, e zero ou esta velha em boa
   parte da vitrine: comparavel em 90 de 226 no BTG (39,8%) e 78 de 218 na XP,

@@ -33,8 +33,11 @@ from shelf_monitor.report.shared.limiares import (
     MIN_FATIA_MAIOR_COTISTA_RESTRITO,
     MIN_RETORNO_JANELA_PLAUSIVEL,
     MIN_VITRINE,
+    MIN_VITRINE_PREVIDENCIA,
     SOBRE_INDICE,
     SUB_INDICE,
+    vitrine_minima,
+    vitrine_minima_sobreposta,
 )
 from shelf_monitor.report.shared.fontes import (
     Fonte,
@@ -60,6 +63,8 @@ from shelf_monitor.report.shared.numeros import (
     arredonda,
 )
 from shelf_monitor.report.shared.plataformas import (
+    casas_em_ordem,
+    casas_extras,
     ordem_canonica,
     rotulo_da_casa,
     rotulos_sobrepostos,
@@ -88,6 +93,9 @@ __all__ = [
     "MIN_COBERTURA_JANELA",
     "MIN_COMPARAVEIS_CLASSE_CUSTO",
     "MIN_VITRINE",
+    "MIN_VITRINE_PREVIDENCIA",
+    "vitrine_minima",
+    "vitrine_minima_sobreposta",
     "SOBRE_INDICE",
     "SUB_INDICE",
     "Fonte",
@@ -105,6 +113,8 @@ __all__ = [
     "ponderada",
     "quartis",
     "arredonda",
+    "casas_em_ordem",
+    "casas_extras",
     "ordem_canonica",
     "rotulo_da_casa",
     "rotulos_sobrepostos",

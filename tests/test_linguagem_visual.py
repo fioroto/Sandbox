@@ -11,6 +11,7 @@ import re
 import unittest
 
 from shelf_monitor.config import PLATFORMS
+from shelf_monitor.previdencia.config import PLATAFORMAS
 from shelf_monitor.report.dashboard import _SCRIPT, _STYLE, _faixa, _mini
 from shelf_monitor.report.shared import estilo
 
@@ -39,7 +40,10 @@ class TestPaleta(unittest.TestCase):
 
     def test_toda_casa_configurada_tem_cor_propria(self):
         # Casa nova sem cor cairia no cinza em silencio: a escolha tem de ser feita.
-        self.assertEqual(sorted(PLATFORMS), sorted(estilo.CORES_DAS_CASAS))
+        # As seguradoras da previdencia contam: sao casas do modulo.
+        self.assertEqual(
+            sorted(set(PLATFORMS) | set(PLATAFORMAS)), sorted(estilo.CORES_DAS_CASAS)
+        )
 
     def test_js_conhece_as_mesmas_casas_e_a_mesma_rampa(self):
         casas = re.search(r"const CASAS_COM_COR = \[([^\]]*)\]", _SCRIPT).group(1)

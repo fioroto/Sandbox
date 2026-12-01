@@ -34,6 +34,7 @@ from shelf_monitor.profile import split_by_profile
 from shelf_monitor.texto import competencia_br, contagem, data_br, milhar
 from shelf_monitor.report.shared import (
     MIN_AMOSTRA_TICKET,
+    casas_em_ordem,
     mediana,
     movimentos_de_vitrine,
     ordem_canonica,
@@ -1428,7 +1429,7 @@ def _flow_payload(report: RunReport, rentabilidade: dict | None = None) -> dict:
         "baseline_label": _platform_label(baseline_id),
         "com_cotistas": flow.get("com_cotistas", True),
         # Rotulo de cada casa, para as listas nao mostrarem o id ("xp, btg").
-        "rotulos": {pid: _platform_label(pid) for pid in PLATFORMS},
+        "rotulos": {pid: _platform_label(pid) for pid in casas_em_ordem()},
         "por_categoria": flow.get("por_categoria") or [],
         "tendencia_por_casa": flow.get("tendencia_por_casa") or {},
         "baseline_perdendo": lista(flow.get("baseline_perdendo")),
@@ -1745,7 +1746,7 @@ def build_dashboard_data(report: RunReport) -> dict:
         # Ordem canonica das casas: fixa a cor de cada uma nos graficos, mesmo
         # quando a execucao cobre so parte delas (o radar CVM traz casas que
         # nao tem prateleira coletada).
-        "house_order": list(PLATFORMS),
+        "house_order": casas_em_ordem(),
         "platforms": [s.to_dict() for s in summaries],
         # O veredito do bloco de aplicacao minima, calculado aqui para as
         # quatro superficies dizerem a mesma coisa.

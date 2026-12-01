@@ -30,6 +30,13 @@ CORES_DAS_CASAS: dict[str, str] = {
     "itau": "#c24400",   # laranja escuro Itau
     "nu": "#b065e8",     # roxo Nu, um passo mais claro para separar do azul
     "inter": "#ff7a00",  # laranja Inter
+    # As seguradoras da previdencia que nao sao casa de fundos. NAO sao a cor de
+    # marca: o amarelo e o azul do BB (Brasilprev) caem em cima da XP e do BTG, e
+    # o vermelho do Bradesco no laranja do Itau. Teal e magenta ficam longe dos
+    # cinco matizes acima; a marca e sempre acompanhada do nome da casa. Nao
+    # passaram pelo validador de paleta (nao disponivel ao escolher): conferir.
+    "brasilprev": "#0f8f87",  # teal Brasilprev
+    "bradesco": "#c2185b",    # magenta Bradesco
 }
 # Casa fora do registro (um id novo, uma casa so do radar): cinza neutro, e
 # nunca um matiz gerado - um sexto matiz nao passaria no validador.

@@ -17,18 +17,41 @@ from shelf_monitor.config import PLATFORMS
 # So se escreve aqui por `rotulos_sobrepostos`, que devolve o estado anterior ao
 # sair - inclusive com excecao -, entao um teste nao vaza rotulo para o seguinte.
 _SOBREPOSTOS: dict[str, str] = {}
+# Casas que o modulo traz e o registro de fundos nao tem (as seguradoras da
+# previdencia: Brasilprev e Bradesco), na ordem do modulo. Entram depois das do
+# registro e antes de qualquer outra - e a ordem que fixa a cor nos graficos.
+_EXTRAS: list[str] = []
 
 
 @contextmanager
-def rotulos_sobrepostos(rotulos: dict[str, str]) -> Iterator[None]:
-    """Troca o rotulo de exibicao de algumas casas enquanto o bloco roda."""
+def rotulos_sobrepostos(
+    rotulos: dict[str, str], casas_extras: tuple[str, ...] = ()
+) -> Iterator[None]:
+    """Troca o rotulo de exibicao de algumas casas enquanto o bloco roda.
+
+    `casas_extras` acrescenta casas fora de PLATFORMS ao fim da ordem canonica,
+    com o mesmo escopo: ao sair, o estado anterior volta - inclusive com excecao.
+    """
     anterior = dict(_SOBREPOSTOS)
+    anteriores_extras = list(_EXTRAS)
     _SOBREPOSTOS.update(rotulos)
+    _EXTRAS.extend(c for c in casas_extras if c not in PLATFORMS and c not in _EXTRAS)
     try:
         yield
     finally:
         _SOBREPOSTOS.clear()
         _SOBREPOSTOS.update(anterior)
+        _EXTRAS[:] = anteriores_extras
+
+
+def casas_extras() -> tuple[str, ...]:
+    """As casas que o modulo em execucao trouxe alem das de PLATFORMS."""
+    return tuple(_EXTRAS)
+
+
+def casas_em_ordem() -> list[str]:
+    """Todas as casas conhecidas na execucao, na ordem canonica."""
+    return [*PLATFORMS, *_EXTRAS]
 
 
 def rotulo_da_casa(platform_id: str) -> str:
@@ -45,6 +68,6 @@ def ordem_canonica(platform_ids: set[str]) -> list[str]:
     A cor segue a plataforma, nunca a posicao no ranking, entao a ordem tem de
     ser estavel entre execucoes e entre superficies.
     """
-    ordenados = [pid for pid in PLATFORMS if pid in platform_ids]
-    ordenados.extend(sorted(platform_ids - set(PLATFORMS)))
+    ordenados = [pid for pid in casas_em_ordem() if pid in platform_ids]
+    ordenados.extend(sorted(platform_ids - set(ordenados)))
     return ordenados

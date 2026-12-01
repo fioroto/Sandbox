@@ -37,7 +37,7 @@ from shelf_monitor.cnpj_por_nome import (
 )
 from shelf_monitor.http import SourceUnavailable
 from shelf_monitor.models import FundOffer, SnapshotStatus
-from shelf_monitor.previdencia.coletores import construir_coletor
+from shelf_monitor.previdencia.coletores import construir_coletor_de_vitrine
 from shelf_monitor.previdencia.coletores import itau as coletor_itau
 from shelf_monitor.previdencia.config import ConfigPrevidencia
 from shelf_monitor.previdencia.cota import (
@@ -126,11 +126,11 @@ class TestPaginaForaDoAr(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             config = ConfigPrevidencia(data_dir=tmp)
             config.browser_debug = True
-            coletor = construir_coletor(config, "itau")
+            coletor = construir_coletor_de_vitrine(config, "itau")
             resposta = mock.Mock(
                 content=(FIXTURES / "indisponivel-2026-10-14.html").read_bytes(),
                 encoding="iso-8859-1",
-                url=config.platform("itau").shelf_url,
+                url=coletor.platform.shelf_url,
                 status_code=200,
                 headers={"Content-Type": "text/html", "Set-Cookie": "TS01=segredo"},
             )
@@ -253,7 +253,7 @@ class TestColetorItauPrivate(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.config = ConfigPrevidencia(data_dir=self.tmp.name)
         shutil.copytree(MARKET, self.config.market_dir)
-        self.coletor = construir_coletor(self.config, "itau")
+        self.coletor = construir_coletor_de_vitrine(self.config, "itau")
         self.coletor.hoje = COLETA
 
     def _coletar(self):

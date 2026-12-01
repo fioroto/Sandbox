@@ -656,6 +656,7 @@ def render_outputs(
             suprimidos=report.suprimidos,
             familias=report.familias,
             distribuivel=report.distribuivel,
+            mandatos=report.mandatos,
         )
     except ImportError:
         spreadsheet_note = "instale openpyxl para gerar a planilha"

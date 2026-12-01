@@ -37,6 +37,8 @@ from shelf_monitor.models import (
 )
 from shelf_monitor.normalize import format_cnpj
 from shelf_monitor.profile import split_by_profile
+from shelf_monitor.report.mandatos import ROTULOS_DA_LEITURA
+from shelf_monitor.report.mandatos import prazos as prazos_dos_mandatos
 from shelf_monitor.report.retail_flow import (
     TREND_LABELS,
     leitura_da_captacao,
@@ -1002,6 +1004,210 @@ def _add_gaps_cobertos_sheet(workbook: Workbook, block: dict) -> None:
     sheet.freeze_panes = "A2"
 
 
+# --- previdencia por mandato ------------------------------------------------------
+
+_PCT_COM_SINAL = '0.00"%";-0.00"%";0.00"%"'
+_PP_COM_SINAL = '0.00" pp";-0.00" pp";0.00" pp"'
+
+
+def _aba_de_tabela(
+    workbook: Workbook,
+    titulo: str,
+    colunas: list[tuple[str, int, str | None]],
+    linhas: list[list],
+    nota: str = "",
+) -> Worksheet:
+    """Uma aba com cabecalho, filtro e painel congelado; `colunas` e (nome, largura, formato)."""
+    sheet = workbook.create_sheet(titulo)
+    for index, (nome, largura, _) in enumerate(colunas, start=1):
+        sheet.cell(row=1, column=index, value=nome)
+        sheet.column_dimensions[get_column_letter(index)].width = largura
+    _style_header(sheet, 1, len(colunas))
+    for numero, valores in enumerate(linhas, start=2):
+        for index, valor in enumerate(valores, start=1):
+            cell = sheet.cell(row=numero, column=index, value=valor)
+            cell.font = _BODY_FONT
+            cell.border = _BORDER
+            formato = colunas[index - 1][2]
+            if formato and isinstance(valor, (int, float)):
+                cell.number_format = formato
+    ultima = len(linhas) + 1
+    if linhas:
+        sheet.auto_filter.ref = f"A1:{get_column_letter(len(colunas))}{ultima}"
+    if nota:
+        sheet.cell(row=ultima + 2, column=1, value=nota).font = _NOTE_FONT
+    sheet.freeze_panes = "A2"
+    return sheet
+
+
+def _add_mandatos_sheets(workbook: Workbook, bloco: dict) -> None:
+    """As abas da previdencia por mandato: gaps, mesma estrategia, veiculos e conferencia.
+
+    Uma linha por (mandato, seguradora) na aba Mandatos e uma por veiculo na aba
+    Veiculos por mandato: sao as formas que a tabela dinamica pede. As outras
+    abas sao a leitura pronta.
+    """
+    if not bloco.get("available"):
+        sheet = workbook.create_sheet("Mandatos")
+        sheet.cell(
+            row=1, column=1,
+            value=f"Análise por mandato suprimida nesta execução: {bloco.get('reason')}.",
+        ).font = _NOTE_FONT
+        return
+
+    base_id = bloco["baseline_id"]
+    janela = "; ".join(prazos_dos_mandatos(bloco))
+    nota_de_prazo = f"Prazos: {janela}." if janela else ""
+    casas = [c["platform_id"] for c in bloco["casas"]]
+    rotulos = {c["platform_id"]: c["label"] for c in bloco["casas"]}
+
+    # Mandatos: uma linha por (mandato, seguradora).
+    linhas = []
+    for m in bloco["mandatos"]:
+        for pid, c in m["casas"].items():
+            par = next((p for p in m.get("pares") or [] if p["platform_id"] == pid), None)
+            linhas.append([
+                m["mandato"], m["gestora"] or "", m["categoria"] or "", m["rotulo"],
+                m["esforco"] or "", c["label"], c["n_veiculos"], c["pl"],
+                c["captacao_3m"], c["captacao_semana"], c["pl_inicio"], c["pct_pl"],
+                c["ritmo"].replace("_", " ") if c["ritmo"] != "sem_serie" else "",
+                par["delta_pp"] if par else None,
+                ROTULOS_DA_LEITURA.get(par["leitura"], "") if par else "",
+                "Sim" if m.get("na_lista") else "",
+            ])
+    _aba_de_tabela(
+        workbook, "Mandatos",
+        [
+            ("Mandato Mãe Prev.", 28, None), ("Gestora", 26, None), ("Categoria", 30, None),
+            ("Veredito do mandato", 20, None), ("Esforço", 22, None), ("Seguradora", 16, None),
+            ("Veículos", 9, _INT), ("PL (R$)", 16, _MONEY),
+            ("Captação em 3 meses (R$)", 16, _MONEY), ("Captação na semana (R$)", 16, _MONEY),
+            ("PL de início (R$)", 16, _MONEY), ("Captação / PL de início (%)", 14, _PCT_COM_SINAL),
+            ("Ritmo na semana", 14, None), ("Diferença da XP (pp)", 12, _PP_COM_SINAL),
+            ("Leitura contra a XP", 18, None), ("Na lista do digest", 10, None),
+        ],
+        linhas,
+        "Uma linha por mandato e seguradora, para tabela dinâmica. Captação: a do fundo no "
+        "informe diário da CVM, somada nos veículos da seguradora no mandato, sem o movimento "
+        "estrutural. Diferença da XP: XP menos a seguradora da linha, em pontos percentuais do "
+        "PL de início. " + nota_de_prazo,
+    )
+
+    # Gaps por mandato.
+    gaps = []
+    for g in bloco["gaps"]:
+        fora = [c["label"] for pid, c in g["casas"].items() if pid != base_id]
+        gaps.append([
+            g["mandato"], g["gestora"] or "", g["categoria"] or "", g["rotulo"], g["esforco"],
+            len(fora), ", ".join(fora), sum(c["n_veiculos"] for c in g["casas"].values()),
+            g["captacao_semana"], g["captacao_3m"],
+            g["ritmo"].replace("_", " ") if g["ritmo"] != "sem_serie" else "",
+            "Sim" if g.get("na_lista") else "",
+        ])
+    _aba_de_tabela(
+        workbook, "Gaps por mandato",
+        [
+            ("Mandato Mãe Prev.", 28, None), ("Gestora", 26, None), ("Categoria", 30, None),
+            ("Veredito", 22, None), ("Esforço", 22, None), ("Seguradoras", 11, _INT),
+            ("Quais", 34, None), ("Veículos", 9, _INT),
+            ("Captação na semana (R$)", 16, _MONEY), ("Captação em 3 meses (R$)", 16, _MONEY),
+            ("Ritmo na semana", 14, None), ("Na lista do digest", 10, None),
+        ],
+        gaps,
+        f"Mandatos que ao menos uma outra seguradora tem e a {bloco['baseline_label']} não. "
+        "Esforço: inclusão operacional (a gestora já está na XP Seguros), abrir gestora, gestora "
+        "não identificada (a planilha não a traz) ou produto do concorrente (a gestora é do "
+        "grupo de todas as seguradoras que o oferecem). Na lista do digest: capta nos 3 meses, "
+        "ritmo acelerando e mais de R$ 10 MM na semana. " + nota_de_prazo,
+    )
+
+    # Mesma estrategia: um mandato em comum por linha, uma coluna de % do PL por seguradora.
+    cabecalho = [
+        ("Mandato Mãe Prev.", 28, None), ("Gestora", 26, None), ("Leitura da XP", 18, None),
+    ]
+    for pid in casas:
+        cabecalho += [
+            (f"{rotulos[pid]}: captação / PL de início (%)", 16, _PCT_COM_SINAL),
+            (f"{rotulos[pid]}: captação em 3 meses (R$)", 16, _MONEY),
+        ]
+    cabecalho += [("Maior diferença da XP (pp)", 14, _PP_COM_SINAL), ("Contra", 16, None)]
+    comuns = []
+    for m in bloco["comuns"]:
+        valores = [m["mandato"], m["gestora"] or "", ROTULOS_DA_LEITURA.get(m["leitura"], "")]
+        for pid in casas:
+            c = m["casas"].get(pid)
+            valores += [c["pct_pl"], c["captacao_3m"]] if c else [None, None]
+        comparados = sorted(
+            (p for p in m["pares"] if p["delta_pp"] is not None), key=lambda p: p["delta_pp"]
+        )
+        alvo = comparados[0] if comparados else None
+        valores += [alvo["delta_pp"], alvo["label"]] if alvo else [None, ""]
+        comuns.append(valores)
+    _aba_de_tabela(
+        workbook, "Mesma estratégia", cabecalho, comuns,
+        "Mandatos em que a XP Seguros e ao menos outra seguradora têm veículo. A captação é "
+        "comparada em % do PL de início dos veículos da seguradora no mandato (só com PL de "
+        f"início de ao menos R$ 1 MM). Em linha: diferença de até "
+        f"{bloco['faixa_em_linha_pp']:.0f} pp contra a mediana das outras. Maior diferença: a "
+        "pior da XP contra uma seguradora. " + nota_de_prazo,
+    )
+
+    # Veiculos por mandato.
+    veiculos = []
+    for m in bloco["mandatos"]:
+        for pid, c in m["casas"].items():
+            for v in c["veiculos"]:
+                veiculos.append([
+                    m["mandato"], m["gestora"] or "", c["label"], nome_de_fundo(v["nome"]),
+                    v["cnpj_display"], v["categoria"] or "", v["pl"], v["captacao_3m"],
+                    v["captacao_semana"],
+                    v["ritmo"].replace("_", " ") if v["ritmo"] and v["ritmo"] != "sem_serie" else "",
+                    "Sim" if v["estrutural"] else "",
+                    "Sim" if v["com_informe"] else "Não",
+                ])
+    _aba_de_tabela(
+        workbook, "Veículos por mandato",
+        [
+            ("Mandato Mãe Prev.", 28, None), ("Gestora", 26, None), ("Seguradora", 16, None),
+            ("Fundo", 50, None), ("CNPJ", 20, None), ("Categoria", 30, None),
+            ("PL (R$)", 16, _MONEY), ("Captação em 3 meses (R$)", 16, _MONEY),
+            ("Captação na semana (R$)", 16, _MONEY), ("Ritmo na semana", 14, None),
+            ("Movimento estrutural", 11, None), ("Com informe diário", 11, None),
+        ],
+        veiculos,
+        "Um veículo por linha. Movimento estrutural (fluxo maior que o próprio patrimônio, ou "
+        "fundo esvaziado) fica fora das somas do mandato. " + nota_de_prazo,
+    )
+
+    # Conferencia da base.
+    conferencia = bloco.get("conferencia") or {}
+    itens = [
+        [
+            i["gravidade"], dict(
+                (r["tipo"], r["rotulo"]) for r in conferencia.get("resumo") or []
+            ).get(i["tipo"], i["tipo"]),
+            i.get("seguradora") or "", i.get("mandato") or "", i.get("nome") or "",
+            format_cnpj(i["cnpj"]) if i.get("cnpj") else "", i.get("origem") or "",
+            i.get("detalhe") or "",
+        ]
+        for i in conferencia.get("itens") or []
+    ]
+    sheet = _aba_de_tabela(
+        workbook, "Conferência da base",
+        [
+            ("Gravidade", 12, None), ("Tipo", 36, None), ("Seguradora", 16, None),
+            ("Mandato Mãe Prev.", 28, None), ("Fundo", 50, None), ("CNPJ", 20, None),
+            ("Onde (arquivo, linha)", 26, None), ("O que revisar", 70, None),
+        ],
+        itens,
+        "O que a planilha de seguradoras traz e merece revisão. Nada disto bloqueia a análise: "
+        "ela roda com a planilha como está. 'Nome sugere outro mandato' é uma heurística estreita "
+        "(mandatos da mesma gestora) e só aponta.",
+    )
+    if not itens:
+        sheet.cell(row=2, column=1, value="Nada a revisar.").font = _NOTE_FONT
+
+
 def _add_familias_sheet(
     workbook: Workbook, block: dict, familias, snapshots: list[ShelfSnapshot],
     distribuivel,
@@ -1510,8 +1716,13 @@ def render_spreadsheet(
     suprimidos: dict[str, str] | None = None,
     familias=None,
     distribuivel=None,
+    mandatos: dict | None = None,
 ) -> Path:
     """Gera a planilha das prateleiras. Devolve o caminho do arquivo.
+
+    `mandatos` e o bloco da previdencia por mandato (`RunReport.mandatos`): com
+    ele, entram as abas de mandatos, a captacao na mesma estrategia e a
+    conferencia da base de seguradoras.
 
     `suprimidos` e o `RunReport.suprimidos`: as abas e colunas que contam
     cotistas ou cruzam vitrines por CNPJ saem, e o motivo vai na Metodologia.
@@ -1543,6 +1754,8 @@ def render_spreadsheet(
             familias=familias, distribuivel=distribuivel,
             retornos=retornos, prazo_dos_retornos=prazo_dos_retornos,
         )
+    if mandatos is not None:
+        _add_mandatos_sheets(workbook, mandatos)
     _add_restricted_sheet(workbook, usable)
     if diffs:
         _add_movements_sheet(workbook, diffs)

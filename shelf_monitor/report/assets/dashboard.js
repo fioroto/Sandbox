@@ -8,7 +8,7 @@ const SUPRIMIDOS = DATA.suprimidos || {};
    execucao -, entao a XP e amarela em todo grafico e em toda coleta (com o
    contorno preto do CSS). Casa fora do registro fica cinza: um sexto matiz
    nao passaria no validador. */
-const CASAS_COM_COR = ["xp", "btg", "itau", "nu", "inter"];
+const CASAS_COM_COR = ["xp", "btg", "itau", "nu", "inter", "brasilprev", "bradesco"];
 function corDaCasa(id) {
   return CASAS_COM_COR.includes(id) ? `var(--casa-${id})` : "var(--casa-outra)";
 }

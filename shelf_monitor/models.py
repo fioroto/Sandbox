@@ -20,6 +20,9 @@ class CollectorStrategy(str, Enum):
     HTML_SCRAPE = "html-scrape"
     PLAYWRIGHT = "playwright"
     AUTHENTICATED = "authenticated"
+    # A base interna de seguradoras do monitor de previdencia (planilha em
+    # data/previdencia/entrada/): a oferta que a casa declara, nao uma pagina.
+    PLANILHA = "planilha"
 
 
 class SnapshotStatus(str, Enum):
@@ -79,6 +82,7 @@ LISTING_SOURCES = frozenset(
         CollectorStrategy.PLAYWRIGHT.value,
         CollectorStrategy.HTML_SCRAPE.value,
         CollectorStrategy.AUTHENTICATED.value,
+        CollectorStrategy.PLANILHA.value,
     }
 )
 
@@ -591,6 +595,10 @@ class RunReport:
     # falta - o bloco volta a comparar CNPJ contra CNPJ e diz por que.
     familias: object | None = None
     distribuivel: object | None = None
+    # A previdencia por mandato (`previdencia.mandatos.montar_mandatos`): os gaps
+    # e a captacao comparados entre seguradoras pelo Mandato Mae da planilha.
+    # None fora do monitor de previdencia - as superficies de fundos nao mudam.
+    mandatos: dict | None = None
 
     def suprime(self, bloco: str) -> str | None:
         """O motivo, quando o bloco esta suprimido; None quando ele vale."""

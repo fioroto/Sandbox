@@ -25,3 +25,8 @@ data/reports/*-[0-9].xlsx
 # distribuir) - dado comercial interno. O modelo com o cabecalho
 # (data/distribuivel/modelo.csv) segue versionado.
 data/distribuivel/entrada/
+
+# monitor de previdencia: a planilha de seguradoras (CNPJ, seguradora, gestora e
+# Mandato Mae Prev. de cada fundo) - dado comercial interno. O modelo com o
+# cabecalho (data/previdencia/modelo.csv) segue versionado.
+data/previdencia/entrada/

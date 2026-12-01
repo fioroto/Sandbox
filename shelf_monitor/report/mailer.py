@@ -55,6 +55,17 @@ def build_subject(
         if oportunidade.get("captacao_semana") is not None:
             grade += f" ({_mm(oportunidade['captacao_semana'])} na semana)"
         highlights.append(grade)
+    # Previdencia: a mensagem principal sao os mandatos que a casa-base nao tem e
+    # que captam e aceleram (`previdencia.mandatos`).
+    mandatos = recortado.mandatos
+    if mandatos and mandatos.get("available") and mandatos["funil"]["captando"]:
+        destaque = contagem(
+            mandatos["funil"]["captando"], "mandato para trazer", "mandatos para trazer"
+        )
+        semana = mandatos["totais_dos_gaps"]["captacao_semana"]
+        if semana is not None:
+            destaque += f" ({_mm(semana)} na semana)"
+        highlights.append(destaque)
     if added or removed:
         highlights.append(
             f"{contagem(added, 'entrada', 'entradas')} / {contagem(removed, 'saída', 'saídas')}"

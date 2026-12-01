@@ -5,12 +5,14 @@ Uso:
     python -m shelf_monitor.previdencia collect      # so a coleta
     python -m shelf_monitor.previdencia report       # re-renderiza dos snapshots
     python -m shelf_monitor.previdencia insights     # leitura competitiva, sem coletar
+    python -m shelf_monitor.previdencia conferir     # confere a planilha de seguradoras
 
 A orquestracao e a do modulo de fundos (`shelf_monitor.main`): mesmas funcoes de
 coleta, relatorio e renderizacao, chamadas com o `ConfigPrevidencia`, o registro
-de coletores daqui, os tres ganchos de `build_report` (resolvedor por nome,
-ajuste pos-enriquecimento e indice de custo) e o dashboard proprio, no molde do
-de fundos (`shelf_monitor.previdencia.dashboard`). Nao ha radar CVM: ele
+de coletores daqui (a planilha de seguradoras, uma casa por seguradora), os tres
+ganchos de `build_report` (resolvedor por nome, ajuste pos-enriquecimento e indice
+de custo), o bloco de mandatos que `construir_relatorio` anexa depois dele e o
+dashboard proprio, no molde do de fundos (`shelf_monitor.previdencia.dashboard`). Nao ha radar CVM: ele
 acompanha registros de fundos das gestoras da watchlist, e continua no `run` de
 fundos.
 """
@@ -18,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from datetime import datetime
 
 from shelf_monitor.enrich import enrich_snapshots
 from shelf_monitor.main import (
@@ -33,8 +36,11 @@ from shelf_monitor.main import (
     warn_market_missing,
 )
 from shelf_monitor.models import RunReport, ShelfSnapshot
+from shelf_monitor.previdencia.base import BaseSeguradoras, escrever_modelo
 from shelf_monitor.previdencia.coletores import construir_coletor
+from shelf_monitor.previdencia.conferencia import conferir_base
 from shelf_monitor.previdencia.config import (
+    CASAS_EXTRAS,
     PLATAFORMAS,
     ROTULOS_PROPRIOS,
     ConfigPrevidencia,
@@ -42,11 +48,17 @@ from shelf_monitor.previdencia.config import (
 from shelf_monitor.previdencia.custo import IndiceCustoPrevidencia
 from shelf_monitor.previdencia.dashboard import render_dashboard_previdencia
 from shelf_monitor.previdencia.eixo import IndicePrevidencia, ajustar_previdencia
+from shelf_monitor.previdencia.mandatos import anexar_mandatos
 from shelf_monitor.report.competitive import (
     build_competitive_view,
     print_competitive_view,
 )
-from shelf_monitor.report.shared import rotulos_sobrepostos
+from shelf_monitor.report.mandatos import print_conferencia, print_mandatos
+from shelf_monitor.report.shared import (
+    MIN_VITRINE_PREVIDENCIA,
+    rotulos_sobrepostos,
+    vitrine_minima_sobreposta,
+)
 
 
 def _ajustar(snapshots: list[ShelfSnapshot]) -> None:
@@ -63,8 +75,12 @@ def construir_relatorio(
     *,
     with_rentabilidade: bool = False,
 ) -> RunReport:
-    """`build_report` com resolvedor, ajuste e custo de previdencia, sem radar CVM."""
-    return build_report(
+    """`build_report` com resolvedor, ajuste e custo de previdencia, sem radar CVM.
+
+    Depois dele entram os mandatos: a comparacao entre seguradoras pelo Mandato
+    Mae da planilha, que o gap por CNPJ nao faz (`previdencia.mandatos`).
+    """
+    report = build_report(
         config,
         snapshots,
         None,
@@ -73,6 +89,44 @@ def construir_relatorio(
         pos_enriquecimento=_ajustar,
         indice_custo=IndiceCustoPrevidencia,
     )
+    anexar_mandatos(config, report)
+    return report
+
+
+def apresentar_base(config: ConfigPrevidencia) -> BaseSeguradoras:
+    """Le a planilha e diz no console o que ela traz - antes da coleta.
+
+    Cria a pasta e o modelo na primeira vez, para a pessoa saber onde soltar o
+    arquivo e com que cabecalho.
+    """
+    config.base_dir.mkdir(parents=True, exist_ok=True)
+    if not config.base_modelo_path.exists():
+        escrever_modelo(config.base_modelo_path)
+    base = BaseSeguradoras.ler(config.base_dir)
+    motivo = base.motivo_da_supressao()
+    if motivo:
+        console.print(f"[yellow]Base de seguradoras:[/] {motivo}")
+        return base
+    por_casa = ", ".join(
+        f"{PLATAFORMAS[pid].label} {n}" for pid, n in base.contagem_por_seguradora().items()
+    )
+    console.print(
+        f"Base de seguradoras: {len(base.linhas)} fundos em {len(base.mandatos())} mandatos "
+        f"({por_casa}), de {len(base.arquivos)} "
+        f"{'arquivo' if len(base.arquivos) == 1 else 'arquivos'}"
+    )
+    if base.invalidas:
+        console.print(
+            f"  [yellow]{len(base.invalidas)} "
+            f"{'linha recusada' if len(base.invalidas) == 1 else 'linhas recusadas'}[/] - "
+            "python -m shelf_monitor.previdencia conferir"
+        )
+    if base.ignoradas:
+        console.print(
+            f"  [dim]{len(base.ignoradas)} "
+            f"{'linha' if len(base.ignoradas) == 1 else 'linhas'} de seguradora fora das cinco[/]"
+        )
+    return base
 
 
 def renderizar(
@@ -87,6 +141,7 @@ def renderizar(
 
 def cmd_run(config: ConfigPrevidencia, args: argparse.Namespace) -> int:
     config.ensure_dirs()
+    apresentar_base(config)
     snapshots = collect_platforms(
         config, args.platforms or list(PLATAFORMAS), construtor=construir_coletor
     )
@@ -97,6 +152,7 @@ def cmd_run(config: ConfigPrevidencia, args: argparse.Namespace) -> int:
         config, snapshots, with_rentabilidade=args.with_rentabilidade
     )
     print_summary(report)
+    print_mandatos(report.mandatos)
     failures = renderizar(config, report, send_email=args.send_email)
 
     if args.git_commit:
@@ -109,6 +165,7 @@ def cmd_run(config: ConfigPrevidencia, args: argparse.Namespace) -> int:
 
 def cmd_collect(config: ConfigPrevidencia, args: argparse.Namespace) -> int:
     config.ensure_dirs()
+    apresentar_base(config)
     snapshots = collect_platforms(
         config, args.platforms or list(PLATAFORMAS), construtor=construir_coletor
     )
@@ -129,8 +186,32 @@ def cmd_report(config: ConfigPrevidencia, args: argparse.Namespace) -> int:
         config, snapshots, with_rentabilidade=args.with_rentabilidade
     )
     print_summary(report)
+    print_mandatos(report.mandatos)
     failures = renderizar(config, report, send_email=args.send_email)
     return 1 if failures else 0
+
+
+def cmd_conferir(config: ConfigPrevidencia, args: argparse.Namespace) -> int:
+    """Confere a planilha de seguradoras sem coletar nem gravar nada.
+
+    Le a pasta, monta o snapshot de cada seguradora em memoria, cruza com o
+    cadastro da CVM e lista o que revisar, com a linha de origem. Sai 1 quando
+    ha item a revisar, para servir de verificacao antes da coleta.
+    """
+    config.ensure_dirs()
+    base = apresentar_base(config)
+    if base.motivo_da_supressao():
+        return 1
+    snapshots = [construir_coletor(config, pid).collect() for pid in PLATAFORMAS]
+    stats = enrich_snapshots(config, snapshots, classificador=IndicePrevidencia)
+    if stats is None:
+        warn_market_missing()
+    _ajustar(snapshots)
+    report = RunReport(generated_at=datetime.now(), snapshots=snapshots)
+    report.enrichment = stats.to_dict() if stats is not None else None
+    conferencia = conferir_base(report, base)
+    print_conferencia(conferencia)
+    return 1 if conferencia["a_revisar"] else 0
 
 
 def cmd_insights(config: ConfigPrevidencia, args: argparse.Namespace) -> int:
@@ -152,7 +233,7 @@ def cmd_insights(config: ConfigPrevidencia, args: argparse.Namespace) -> int:
 def criar_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m shelf_monitor.previdencia",
-        description="Monitor de previdência - vitrines públicas de PGBL/VGBL.",
+        description="Monitor de previdência - seguradoras comparadas pelo Mandato Mãe Prev.",
     )
     comum = argparse.ArgumentParser(add_help=False)
     comum.add_argument("--data-dir", help="Diretório de dados (padrão: data/)")
@@ -203,6 +284,13 @@ def criar_parser() -> argparse.ArgumentParser:
         "insights", help="Leitura competitiva dos snapshots, sem coletar", parents=[comum]
     )
     insights.set_defaults(func=cmd_insights)
+
+    conferir = sub.add_parser(
+        "conferir",
+        help="Conferir a planilha de seguradoras (sem coletar nem gravar)",
+        parents=[comum],
+    )
+    conferir.set_defaults(func=cmd_conferir)
     return parser
 
 
@@ -216,8 +304,12 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     console.print(f"[bold]{config.titulo_relatorio}[/]")
-    # Os rotulos proprios (o Itau Private) valem so durante esta execucao.
-    with rotulos_sobrepostos(ROTULOS_PROPRIOS):
+    # Os rotulos proprios (XP Seguros), as casas que o modulo de fundos nao
+    # conhece (Brasilprev e Bradesco) e o minimo de veiculos por seguradora valem
+    # so durante esta execucao.
+    with rotulos_sobrepostos(ROTULOS_PROPRIOS, CASAS_EXTRAS), vitrine_minima_sobreposta(
+        MIN_VITRINE_PREVIDENCIA
+    ):
         return args.func(config, args)
 
 
