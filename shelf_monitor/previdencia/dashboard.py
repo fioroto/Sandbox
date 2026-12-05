@@ -68,13 +68,14 @@ from shelf_monitor.report.dashboard import (
 )
 from shelf_monitor.report.digest import _juntar, _share
 from shelf_monitor.report.mandatos import (
-    ROTULOS_DA_LEITURA,
     mm,
     notas_da_comparacao,
     notas_do_gap,
     pct_do_pl,
+    piso,
     prazo_da_semana,
     prazo_de_3_meses,
+    rotulo_da_leitura,
 )
 from shelf_monitor.texto import contagem, data_br, milhar, periodo_br
 
@@ -183,7 +184,8 @@ def _kpi_comparacao(bloco: dict | None) -> str:
     return _kpi(
         "comparacao-section", f"Onde a {bloco['baseline_label']} capta menos",
         f"{menos} de {len(bloco['comuns'])}",
-        "mandatos em comum em que ela capta menos, em % do PL, que a mediana das outras seguradoras",
+        "mandatos em comum em que ela capta menos, em % do PL, que a mediana das outras seguradoras"
+        + (f", com diferença acima de {piso(bloco)} sobre a base dela" if piso(bloco) else ""),
         f"capta mais em {mais}" if mais else "", prazo_de_3_meses(bloco) or "",
     )
 
@@ -565,7 +567,7 @@ def _painel_comparacao(resumo: dict[str, str], bloco: dict | None) -> str:
     cabecalho = [("Mandato", False), ("Leitura", False)] + [(c["label"], True) for c in casas]
     linhas = []
     for m in bloco["comuns"][:_MANDATOS_NO_PAINEL]:
-        celulas = [_duas_linhas(m["mandato"], m["gestora"]), _e(ROTULOS_DA_LEITURA[m["leitura"]] if m["leitura"] else "-")]
+        celulas = [_duas_linhas(m["mandato"], m["gestora"]), _e(rotulo_da_leitura(m) or "-")]
         for c in casas:
             agregado = m["casas"].get(c["platform_id"])
             celulas.append(

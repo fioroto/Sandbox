@@ -1,7 +1,7 @@
 """A previdencia por mandato nas superficies: digest, console e dados de planilha e deck.
 
 O bloco vem de `previdencia.mandatos.montar_mandatos` (`RunReport.mandatos`) e
-este modulo so o desenha - nenhuma conta nova mora aqui. Tres secoes, curtas
+este modulo so o desenha - nenhuma conta nova mora aqui. Duas secoes, curtas
 como o resto do digest semanal (14/10/2026: "pouquissima informacao"):
 
 1. **Gaps por mandato** - os mandatos que a XP Seguros nao tem e outras
@@ -9,8 +9,14 @@ como o resto do digest semanal (14/10/2026: "pouquissima informacao"):
    aceleram na semana (o criterio do digest de fundos), com o esforco de trazer;
 2. **Mesma estratégia** - onde a XP Seguros capta mais ou menos que outra
    seguradora no MESMO mandato: um quadro por seguradora e os mandatos em que a
-   XP capta menos e mais;
-3. **Base de seguradoras** - a planilha lida e o que revisar nela.
+   XP capta menos e mais.
+
+A qualidade da planilha de entrada (a conferencia da base: linha recusada, fundo
+sem mandato, CNPJ fora do cadastro...) NAO entra no digest, que e o resultado final
+para os executivos (01/12/2026): ela mora no comando `conferir`, no painel e na aba
+Conferencia da base da planilha de saida. O unico aviso sobre dados que o digest
+da e o de que a captacao nao foi calculada (`aviso_da_captacao`), porque muda como
+os numeros se leem.
 
 Toda captacao leva o prazo: 3 meses e a semana de referencia, com as datas.
 """
@@ -32,7 +38,6 @@ from shelf_monitor.report.shared.graficos_email import numeros_em_destaque
 from shelf_monitor.texto import (
     competencia_br,
     contagem,
-    data_br,
     meses_br,
     milhar,
     periodo_br,
@@ -76,7 +81,6 @@ COMUNS_NO_DIGEST = 6
 
 TITULO_GAPS = "Gaps por mandato"
 TITULO_COMUNS = "Mesma estratégia, outras seguradoras"
-TITULO_BASE = "Base de seguradoras"
 
 
 # --- formatos -------------------------------------------------------------------
@@ -95,6 +99,22 @@ def pct_do_pl(valor: float | None) -> str:
 
 def pp(valor: float | None) -> str:
     return "-" if valor is None else f"{valor:+.2f}pp".replace(".", ",")
+
+
+def piso(bloco: dict) -> str | None:
+    """"R$ 5 MM": o piso nominal da diferenca de captacao; None se o bloco nao o traz."""
+    limite = bloco.get("limite_nominal_3m")
+    if limite is None:
+        return None
+    return f"R$ {limite / 1_000_000:g} MM".replace(".", ",")
+
+
+def rotulo_da_leitura(item: dict) -> str:
+    """O rotulo da leitura de um mandato ou par; diz quando o piso em R$ a segurou."""
+    rotulo = ROTULOS_DA_LEITURA.get(item.get("leitura"), "")
+    if rotulo and item.get("abaixo_do_limite"):
+        rotulo += " (abaixo do piso em R$)"
+    return rotulo
 
 
 def _juntar(itens: list[str]) -> str:
@@ -144,27 +164,17 @@ def prazos(bloco: dict) -> list[str]:
     return [p for p in (prazo_da_semana(bloco), prazo_de_3_meses(bloco)) if p]
 
 
-def _data_da_base(bloco: dict) -> str:
-    texto = (bloco.get("base") or {}).get("data_referencia")
-    return data_br(texto) if texto else ""
+def aviso_da_captacao(bloco: dict) -> str | None:
+    """O unico aviso de dados do digest: sem o informe diario nao ha captacao.
 
-
-def _resumo_da_base(bloco: dict) -> str:
-    """"Planilha de 30/11/2026: 412 fundos em 96 mandatos (XP Seguros 120, BTG Pactual 98...)"."""
-    base = bloco.get("base") or {}
-    if not base:
-        return ""
-    por_casa = {c["platform_id"]: c["label"] for c in bloco.get("casas") or []}
-    partes = ", ".join(
-        f"{por_casa.get(pid, pid)} {milhar(n)}"
-        for pid, n in (base.get("por_seguradora") or {}).items() if n
-    )
-    data = _data_da_base(bloco)
+    Sem ele os numeros da secao sao so de presenca, e a lista nao traz o que capta.
+    A qualidade da planilha de entrada nao entra aqui (ver o docstring do modulo).
+    """
+    if bloco.get("com_fluxo"):
+        return None
     return (
-        f"Planilha de seguradoras{f' de {data}' if data else ''}: "
-        f"{contagem(base.get('total', 0), 'fundo', 'fundos')} em "
-        f"{contagem(base.get('mandatos', 0), 'mandato', 'mandatos')}"
-        + (f" ({partes})" if partes else "")
+        "Sem o informe diário da CVM nesta execução: a captação não foi calculada, e os "
+        "mandatos saem só com a presença de cada seguradora."
     )
 
 
@@ -201,14 +211,30 @@ def notas_do_gap(bloco: dict) -> list[str]:
 
 
 def notas_da_comparacao(bloco: dict) -> list[str]:
-    return [
+    limite = piso(bloco)
+    notas = [
         "A captação é comparada em % do PL de início dos veículos de cada seguradora no "
         "mandato, nos 3 meses: o veículo maior não ganha sempre. Só vale com PL de início "
         "de ao menos R$ 1 MM.",
         f"Em linha: diferença de até {bloco['faixa_em_linha_pp']:.0f} ponto percentual do PL "
-        "entre as duas. A leitura do mandato compara a XP Seguros com a mediana das outras "
-        "seguradoras que o têm.",
+        + ("entre as duas, ou abaixo do piso em reais. " if limite else "entre as duas. ")
+        + "A leitura do mandato compara a XP Seguros com a mediana das outras seguradoras "
+        "que o têm.",
     ]
+    if limite:
+        notas.append(
+            f"Piso em reais: a diferença só conta se, sobre o PL de início da "
+            f"{bloco['baseline_label']}, passa de {limite} nos 3 meses - o que ela teria a mais "
+            "ou a menos se captasse no ritmo da outra seguradora. Abaixo disso a leitura fica em "
+            "linha, mesmo com a diferença acima da faixa em pontos percentuais."
+        )
+        retidas = sum(c.get("abaixo_do_limite", 0) for c in bloco["comparacao"])
+        if retidas:
+            notas.append(
+                f"{contagem(retidas, 'comparação', 'comparações')} "
+                f"{'ficou' if retidas == 1 else 'ficaram'} em linha por causa do piso."
+            )
+    return notas
 
 
 def _linha_dos_prazos(bloco: dict) -> str | None:
@@ -309,7 +335,10 @@ def _diferenca(mandato: dict) -> str:
     if not comparados:
         return "-"
     alvo = comparados[0] if mandato["leitura"] == CAPTA_MENOS else comparados[-1]
-    return f"{pp(alvo['delta_pp'])} contra {alvo['label']}"
+    texto = f"{pp(alvo['delta_pp'])} contra {alvo['label']}"
+    if alvo.get("delta_na_base") is not None:
+        texto += f", {mm(alvo['delta_na_base'])} na base da XP"
+    return texto
 
 
 def _comuns_por_leitura(bloco: dict, leitura: str, limite: int) -> tuple[list[dict], int]:
@@ -329,7 +358,7 @@ def _md_tabela(cabecalho: list[str], linhas: list[list[str]]) -> list[str]:
 
 
 def md_mandatos(bloco: dict | None) -> list[str]:
-    """As tres secoes do digest em markdown."""
+    """As duas secoes do digest em markdown."""
     if not bloco:
         return []
     if not bloco.get("available"):
@@ -340,6 +369,9 @@ def md_mandatos(bloco: dict | None) -> list[str]:
 
     linhas = [f"## {TITULO_GAPS}", ""]
     linhas += [f"- **{n[0]}** {n[1]}" for n in numeros_dos_gaps(bloco)] + [""]
+    aviso = aviso_da_captacao(bloco)
+    if aviso:
+        linhas += [f"_{aviso}_", ""]
     lista = gaps_da_lista(bloco)[:GAPS_NO_DIGEST]
     if lista:
         linhas += [
@@ -420,36 +452,6 @@ def md_mandatos(bloco: dict | None) -> list[str]:
             linhas.append(f"_{prazo}_")
         linhas.append("")
 
-    linhas += md_base(bloco)
-    return linhas
-
-
-def md_base(bloco: dict) -> list[str]:
-    linhas = [f"## {TITULO_BASE}", ""]
-    resumo = _resumo_da_base(bloco)
-    if resumo:
-        linhas += [resumo + ".", ""]
-    conferencia = bloco.get("conferencia") or {}
-    if conferencia.get("resumo"):
-        linhas += [
-            f"A planilha tem {contagem(conferencia['a_revisar'], 'item', 'itens')} a revisar "
-            f"e {contagem(conferencia['informativos'], 'informativo', 'informativos')} "
-            "(todos na planilha de saída, na aba Conferência da base):",
-            "",
-        ]
-        for r in conferencia["resumo"]:
-            exemplo = r["exemplos"][0]
-            onde = exemplo.get("origem") or ""
-            alvo = exemplo.get("nome") or exemplo.get("mandato") or ""
-            linhas.append(
-                f"- {r['rotulo']}: {r['contagem']}"
-                + (f" (por exemplo, {alvo}{', ' + onde if onde else ''})" if alvo or onde else "")
-            )
-        linhas.append("")
-    for aviso in bloco.get("avisos") or []:
-        linhas.append(f"_{aviso[:1].upper() + aviso[1:]}._")
-    if bloco.get("avisos"):
-        linhas.append("")
     return linhas
 
 
@@ -464,7 +466,7 @@ def _fundo(mandato: dict) -> str:
 
 
 def html_mandatos(bloco: dict | None) -> str:
-    """As tres secoes do digest em HTML de e-mail."""
+    """As duas secoes do digest em HTML de e-mail."""
     if not bloco:
         return ""
     partes = [secao(TITULO_GAPS)]
@@ -475,6 +477,9 @@ def html_mandatos(bloco: dict | None) -> str:
         return "".join(partes)
 
     partes.append(numeros_em_destaque(numeros_dos_gaps(bloco)))
+    aviso = aviso_da_captacao(bloco)
+    if aviso:
+        partes.append(nota(esc(aviso)))
     todos = gaps_da_lista(bloco)
     lista = todos[:GAPS_NO_DIGEST]
     if lista:
@@ -549,40 +554,6 @@ def html_mandatos(bloco: dict | None) -> str:
             corpo += nota(esc(prazo))
         partes.append(como_ler(corpo))
 
-    partes.append(html_base(bloco))
-    return "".join(partes)
-
-
-def html_base(bloco: dict) -> str:
-    partes = [secao(TITULO_BASE)]
-    resumo = _resumo_da_base(bloco)
-    if resumo:
-        partes.append(nota(esc(resumo) + "."))
-    conferencia = bloco.get("conferencia") or {}
-    if conferencia.get("resumo"):
-        partes.append(tabela(
-            ["O que revisar na planilha", "Itens", "Por exemplo"],
-            [
-                [
-                    esc(r["rotulo"]) + miudo(esc(r["gravidade"])),
-                    esc(str(r["contagem"])),
-                    esc(
-                        (r["exemplos"][0].get("nome") or r["exemplos"][0].get("mandato") or "")
-                        + (
-                            f" ({r['exemplos'][0]['origem']})"
-                            if r["exemplos"][0].get("origem") else ""
-                        )
-                    ),
-                ]
-                for r in conferencia["resumo"]
-            ],
-            direita={1}, compacta=True, larguras={0: 38, 1: 10},
-        ))
-        partes.append(nota(
-            "O detalhe, linha a linha, está na aba Conferência da base da planilha de saída."
-        ))
-    for aviso in bloco.get("avisos") or []:
-        partes.append(nota(esc(aviso[:1].upper() + aviso[1:]) + "."))
     return "".join(partes)
 
 

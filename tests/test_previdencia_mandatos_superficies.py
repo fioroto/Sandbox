@@ -33,7 +33,7 @@ from shelf_monitor.report.mandatos import (
     print_mandatos,
 )
 from shelf_monitor.report.shared import rotulos_sobrepostos
-from tests.mandatos_apoio import cenario
+from tests.mandatos_apoio import MM, cenario, fluxo, oferta
 
 PREVIDENCIA = dict(ConfigPrevidencia.blocos_suprimidos)
 
@@ -91,10 +91,11 @@ class TestMarkdown(unittest.TestCase):
     def setUp(self):
         self.texto = "\n".join(md_mandatos(_bloco()))
 
-    def test_as_tres_secoes(self):
-        for titulo in ("## Gaps por mandato", "## Mesma estratégia, outras seguradoras",
-                       "## Base de seguradoras"):
+    def test_as_duas_secoes(self):
+        for titulo in ("## Gaps por mandato", "## Mesma estratégia, outras seguradoras"):
             self.assertIn(titulo, self.texto)
+        # A qualidade da planilha de entrada nao e assunto do digest.
+        self.assertNotIn("## Base de seguradoras", self.texto)
 
     def test_a_lista_traz_o_gap_que_capta_e_acelera_e_nao_o_que_so_capta(self):
         gaps = self.texto[self.texto.index("## Gaps por mandato"):self.texto.index("## Mesma estratégia")]
@@ -106,7 +107,7 @@ class TestMarkdown(unittest.TestCase):
         self.assertNotIn("Produto do Itau", gaps)
 
     def test_a_xp_capta_menos_com_a_diferenca_e_a_seguradora(self):
-        comuns = self.texto[self.texto.index("## Mesma estratégia"):self.texto.index("## Base de seguradoras")]
+        comuns = self.texto[self.texto.index("## Mesma estratégia"):]
         self.assertIn("**Onde a XP Seguros capta menos**", comuns)
         self.assertIn("Comum Menos", comuns)
         self.assertIn("-5,00% do PL, -5,0 MM", comuns)
@@ -175,6 +176,8 @@ class TestHtml(unittest.TestCase):
 
 
 class TestConferenciaNaBase(unittest.TestCase):
+    """A qualidade da planilha de entrada fica fora do digest e dentro do console."""
+
     def _bloco_com_conferencia(self) -> dict:
         bloco = _bloco()
         bloco["conferencia"] = {
@@ -192,20 +195,62 @@ class TestConferenciaNaBase(unittest.TestCase):
             "total": 16, "mandatos": 10, "data_referencia": "2026-11-30",
             "por_seguradora": {"xp": 5, "btg": 7, "itau": 4, "brasilprev": 0, "bradesco": 0},
         }
+        bloco["avisos"] = [
+            "Itaú 2 sem Mandato Mãe Prev. na planilha: ficam fora da comparação",
+            "3 veículos sem informe diário na CVM (ficam fora das somas de captação do mandato)",
+        ]
         return bloco
 
-    def test_a_base_diz_o_que_foi_lido_e_o_que_revisar(self):
-        texto = "\n".join(md_mandatos(self._bloco_com_conferencia()))
-        self.assertIn("Planilha de seguradoras de 30/11/2026: 16 fundos em 10 mandatos", texto)
-        self.assertIn("XP Seguros 5, BTG Pactual 7, Itaú 4", texto)
-        self.assertIn("A planilha tem 3 itens a revisar e 1 informativo", texto)
-        self.assertIn("fundo sem Mandato Mãe Prev.: 3 (por exemplo, Fundo X, base.xlsx, linha 7)", texto)
+    # Tudo o que a conferencia e os avisos de cobertura dizem da planilha de entrada.
+    _QUALIDADE = (
+        "a revisar", "informativo", "O que revisar", "Planilha de seguradoras de",
+        "16 fundos em 10 mandatos", "fundo sem Mandato Mãe Prev.", "Fundo X", "linha 7",
+        "nome cortado", "sem Mandato Mãe Prev. na planilha", "ficam fora da comparação",
+        "veículos sem informe diário", "Conferência da base",
+    )
 
-    def test_html_da_base_tem_a_tabela_do_que_revisar(self):
+    def test_o_markdown_do_digest_nao_traz_a_qualidade_da_planilha(self):
+        texto = "\n".join(md_mandatos(self._bloco_com_conferencia()))
+        for trecho in self._QUALIDADE:
+            with self.subTest(trecho=trecho):
+                self.assertNotIn(trecho, texto)
+        self.assertNotIn("## Base de seguradoras", texto)
+
+    def test_o_html_do_e_mail_nao_traz_a_qualidade_da_planilha(self):
         html = _texto(html_mandatos(self._bloco_com_conferencia()))
-        self.assertIn("O que revisar na planilha", html)
-        self.assertIn("Fundo X (base.xlsx, linha 7)", html)
-        self.assertIn("aba Conferência da base", html)
+        for trecho in self._QUALIDADE:
+            with self.subTest(trecho=trecho):
+                self.assertNotIn(trecho, html)
+        self.assertNotIn("Base de seguradoras", html)
+
+    def test_o_digest_inteiro_nao_traz_a_qualidade_da_planilha(self):
+        report = _relatorio()
+        report.mandatos = self._bloco_com_conferencia()
+        with tempfile.TemporaryDirectory() as pasta, rotulos_sobrepostos(
+            ROTULOS_PROPRIOS, CASAS_EXTRAS
+        ):
+            config = ConfigPrevidencia(data_dir=pasta)
+            md = render_markdown(report, config)
+            html = _texto(render_html(report, config))
+        for trecho in self._QUALIDADE:
+            with self.subTest(trecho=trecho):
+                self.assertNotIn(trecho, md)
+                self.assertNotIn(trecho, html)
+
+    def test_a_qualidade_segue_no_bloco_para_o_painel_e_a_planilha_de_saida(self):
+        bloco = self._bloco_com_conferencia()
+        md_mandatos(bloco)
+        self.assertEqual(bloco["conferencia"]["a_revisar"], 3)
+        self.assertEqual(len(bloco["avisos"]), 2)
+
+    def test_sem_o_informe_o_digest_avisa_que_a_captacao_nao_foi_calculada(self):
+        bloco = _bloco(com_fluxo=False)
+        md = "\n".join(md_mandatos(bloco))
+        html = _texto(html_mandatos(bloco))
+        for texto in (md, html):
+            self.assertIn("Sem o informe diário da CVM nesta execução: a captação não foi calculada", texto)
+        # Com o informe, o aviso nao aparece.
+        self.assertNotIn("a captação não foi calculada", "\n".join(md_mandatos(_bloco())))
 
     def test_console_da_conferencia_lista_cada_item_com_a_linha(self):
         import contextlib
@@ -440,6 +485,120 @@ class TestDeck(unittest.TestCase):
                 report.mandatos = None
                 sem = Presentation(str(render_deck(config, report)))
         self.assertEqual(len(com.slides), len(sem.slides) + 2)
+
+
+def _com_mandato_pequeno() -> tuple:
+    """O cenario mais um mandato em comum com XP e BTG a 8 pp, sobre so R$ 10 MM de PL.
+
+    A diferenca em pp passa da faixa, mas em reais e R$ 0,8 MM: o piso a segura.
+    """
+    report = cenario()
+    report.snapshots[0].funds.append(oferta("xp", 7, "Pequeno"))
+    report.snapshots[1].funds.append(oferta("btg", 8, "Pequeno"))
+    report.retail_flow["_fluxos"] += [
+        fluxo("xp", 7, 1.0, pl_inicio=10 * MM, semana_mm=1.0),
+        fluxo("btg", 8, 0.2, pl_inicio=10 * MM, semana_mm=1.0),
+    ]
+    with rotulos_sobrepostos(ROTULOS_PROPRIOS, CASAS_EXTRAS):
+        return report, montar_mandatos(report)
+
+
+class TestLimiteNominalNasSuperficies(unittest.TestCase):
+    """O piso em reais da diferenca de captacao: dito, e com o numero ao lado."""
+
+    def setUp(self):
+        self.report, self.bloco = _com_mandato_pequeno()
+
+    def test_o_digest_diz_o_piso_e_quantas_comparacoes_ele_segurou(self):
+        texto = "\n".join(md_mandatos(self.bloco))
+        self.assertIn("Piso em reais", texto)
+        self.assertIn("passa de R$ 5 MM nos 3 meses", texto)
+        self.assertIn("1 comparação ficou em linha por causa do piso.", texto)
+
+    def test_sem_comparacao_segurada_a_contagem_nao_aparece(self):
+        texto = "\n".join(md_mandatos(_bloco()))
+        self.assertIn("Piso em reais", texto)
+        self.assertNotIn("por causa do piso", texto)
+
+    def test_a_diferenca_vem_em_pp_e_em_reais_sobre_a_base_da_xp(self):
+        texto = "\n".join(md_mandatos(_bloco()))
+        self.assertIn("-9,00pp contra BTG Pactual, -9,0 MM na base da XP", texto)
+
+    def test_o_html_do_e_mail_diz_o_mesmo(self):
+        html = _texto(html_mandatos(self.bloco))
+        self.assertIn("passa de R$ 5 MM nos 3 meses", html)
+        self.assertIn("1 comparação ficou em linha por causa do piso.", html)
+        self.assertIn("-9,00pp contra BTG Pactual, -9,0 MM na base da XP", html)
+
+    def test_o_mandato_segurado_nao_entra_nas_listas_de_mais_e_menos(self):
+        texto = "\n".join(md_mandatos(self.bloco))
+        self.assertNotIn("Pequeno", texto)
+
+    def test_o_painel_rotula_o_em_linha_que_o_piso_segurou(self):
+        from shelf_monitor.previdencia.dashboard import _kpi_comparacao, _painel_comparacao
+
+        painel = _painel_comparacao({"comparacao": "resumo"}, self.bloco)
+        self.assertIn("em linha (abaixo do piso em R$)", painel)
+        self.assertIn("Piso em reais", painel)
+        self.assertIn("com diferença acima de R$ 5 MM sobre a base dela", _kpi_comparacao(self.bloco))
+
+    def test_a_planilha_traz_a_diferenca_em_reais_e_o_rotulo_do_piso(self):
+        from openpyxl import load_workbook
+
+        from shelf_monitor.report.spreadsheet import render_spreadsheet
+
+        with tempfile.TemporaryDirectory() as pasta:
+            with rotulos_sobrepostos(ROTULOS_PROPRIOS, CASAS_EXTRAS):
+                caminho = render_spreadsheet(
+                    ConfigPrevidencia(data_dir=pasta), self.report.snapshots,
+                    generated_at=self.report.generated_at, suprimidos=dict(PREVIDENCIA),
+                    mandatos=self.bloco, path=Path(pasta) / "piso.xlsx",
+                )
+            livro = load_workbook(caminho)
+        mandatos = list(livro["Mandatos"].iter_rows(values_only=True))
+        cab = mandatos[0]
+        coluna_reais = cab.index("Diferença na base da XP (R$)")
+        coluna_leitura = cab.index("Leitura contra a XP")
+        pequeno = next(l for l in mandatos[1:] if l[0] == "Pequeno" and l[5] == "BTG Pactual")
+        self.assertEqual(pequeno[coluna_reais], 800_000)
+        self.assertEqual(pequeno[coluna_leitura], "em linha (abaixo do piso em R$)")
+        menos = next(l for l in mandatos[1:] if l[0] == "Comum Menos" and l[5] == "BTG Pactual")
+        self.assertEqual(menos[coluna_reais], -9_000_000)
+        self.assertEqual(menos[coluna_leitura], "XP capta menos")
+
+        comuns = list(livro["Mesma estratégia"].iter_rows(values_only=True))
+        cab = comuns[0]
+        primeira = comuns[1]
+        self.assertEqual(primeira[0], "Comum Menos")
+        self.assertEqual(primeira[cab.index("Na base da XP (R$)")], -9_000_000)
+        linha = next(l for l in comuns[1:] if l[0] == "Pequeno")
+        self.assertEqual(linha[2], "em linha (abaixo do piso em R$)")
+        notas = [c for l in comuns for c in l if isinstance(c, str)]
+        self.assertTrue(any("Piso em reais" in n and "R$ 5 MM" in n for n in notas))
+
+    def test_o_slide_diz_o_piso_e_a_diferenca_em_reais(self):
+        from pptx import Presentation
+
+        from shelf_monitor.report.deck import _mandatos_comuns
+
+        prs = Presentation()
+        with rotulos_sobrepostos(ROTULOS_PROPRIOS, CASAS_EXTRAS):
+            _mandatos_comuns(prs, self.bloco)
+        partes = []
+        for forma in prs.slides[0].shapes:
+            if getattr(forma, "has_table", False) and forma.has_table:
+                for linha in forma.table.rows:
+                    partes.extend(c.text for c in linha.cells)
+        texto = " | ".join(partes)
+        self.assertIn("Diferença (piso R$ 5 MM)", texto)
+        self.assertIn("-9,00pp, -9,0 MM (BTG Pactual)", texto)
+
+    def test_bloco_sem_o_piso_nao_inventa_o_texto(self):
+        bloco = _bloco()
+        del bloco["limite_nominal_3m"]
+        texto = "\n".join(md_mandatos(bloco))
+        self.assertNotIn("Piso em reais", texto)
+        self.assertNotIn("abaixo do piso", texto)
 
 
 class TestFormaDosDados(unittest.TestCase):

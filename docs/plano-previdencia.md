@@ -31,10 +31,24 @@ Veredito por mandato, captacao em % do PL de inicio por seguradora, lista do dig
 conferencia da base e o que mudou no codigo compartilhado estao em
 `shelf_monitor/README.md`. Testes: `test_previdencia_base.py`,
 `test_previdencia_mandatos.py` (cenario em `tests/mandatos_apoio.py`) e
-`test_previdencia_mandatos_superficies.py`; suite de 1.089 testes, todos OK.
+`test_previdencia_mandatos_superficies.py`; suite de 1.154 testes em 02/12/2026 (com a release, o piso nominal e o digest sem a qualidade da planilha), todos OK.
 
-**Em aberto desta etapa:** calibrar `FAIXA_EM_LINHA_PP` (1,0 pp, sem medicao propria)
-com a planilha real; validar a paleta de Brasilprev e Bradesco; decidir se as
+**Digest sem a qualidade da planilha (01/12/2026).** A secao "Base de seguradoras" saiu
+do digest (md e e-mail): o resumo da planilha lida, os itens a revisar e os avisos de
+cobertura (fundo sem mandato, veiculo sem informe diario). O digest e o resultado final
+para os executivos; a conferencia segue no `conferir`, no painel e na aba Conferencia
+da base da planilha de saida. Fica so o aviso de que a captacao nao foi calculada
+(sem o informe diario da CVM), porque muda como os numeros se leem.
+
+**Piso nominal (01/12/2026).** A leitura de captacao (XP capta mais, menos ou em linha)
+so sai de "em linha" se a diferenca passa da faixa de 1 pp E de `LIMITE_NOMINAL_3M` =
+R$ 5 MM nos 3 meses, em reais sobre o PL de inicio da propria XP (diferenca em pp x PL
+de inicio da XP). O percentual sozinho promovia o mandato pequeno: 8 pp sobre R$ 10 MM
+de PL sao R$ 0,8 MM. O par que fica em linha so pelo piso leva `abaixo_do_limite`, e o
+digest conta quantas comparacoes ele segurou.
+
+**Em aberto desta etapa:** calibrar `FAIXA_EM_LINHA_PP` (1,0 pp) e `LIMITE_NOMINAL_3M`
+(R$ 5 MM), as duas sem medicao propria, com a planilha real; validar a paleta de Brasilprev e Bradesco; decidir se as
 vitrines publicas voltam como apoio.
 
 ## Premissa

@@ -31,11 +31,17 @@ CVM nao atribui fluxo a distribuidor.) O mandato soma os veiculos de cada
 seguradora, sem o movimento estrutural, e compara a captacao em % do PL de
 inicio - o que mede quem capta mais sem deixar o veiculo maior ganhar sempre.
 
-`FAIXA_EM_LINHA_PP` e a unica constante sem medicao propria: em 25/09/2026 a
-captacao dos fundos da vitrine em 3 meses foi +2,0% do PL no BTG e +0,0% na XP
-(digest de previdencia de 28/09), e 1 ponto percentual separa o que e ruido do
-que e diferenca. A planilha real vai dizer se a faixa serve - e o ponto a
-calibrar na primeira execucao.
+`FAIXA_EM_LINHA_PP` e `LIMITE_NOMINAL_3M` sao as constantes sem medicao propria.
+Em 25/09/2026 a captacao dos fundos da vitrine em 3 meses foi +2,0% do PL no BTG
+e +0,0% na XP (digest de previdencia de 28/09), e 1 ponto percentual separa o que
+e ruido do que e diferenca. Mas o percentual sozinho promove a diferenca de um
+mandato pequeno: 3 pontos sobre R$ 2 MM de PL sao R$ 60 mil. Por isso a diferenca
+so conta se tambem passa de um piso em reais: o que a XP teria a mais (ou a menos)
+nos 3 meses se captasse no ritmo da outra seguradora, ou seja, a diferenca em pp
+sobre o PL de inicio da PROPRIA XP (`_diferenca_na_base`). Abaixo do piso a leitura
+fica "em linha", e o par leva `abaixo_do_limite` para as superficies dizerem por que.
+A planilha real vai dizer se a faixa e o piso servem - e o ponto a calibrar na
+primeira execucao.
 """
 from __future__ import annotations
 
@@ -105,6 +111,13 @@ _ORDEM_DA_LEITURA = {CAPTA_MENOS: 0, EM_LINHA: 1, CAPTA_MAIS: 2, SEM_BASE: 3}
 # A diferenca, em pontos percentuais do PL de inicio nos 3 meses, abaixo da qual
 # duas seguradoras captam "em linha" na mesma estrategia (ver o docstring).
 FAIXA_EM_LINHA_PP = 1.0
+
+# O piso nominal da diferenca, em R$ nos 3 meses: a diferenca em pp vira R$ sobre o
+# PL de inicio da XP (`_diferenca_na_base`) e so passa de "em linha" acima disto.
+# Como a faixa, vale "ate o limite, inclusive": R$ 5 MM exatos ainda e em linha.
+# Sem medicao propria (ver o docstring): com PL de R$ 100 MM na XP, a faixa de 1 pp
+# vale R$ 1 MM e o piso exige 5 pp.
+LIMITE_NOMINAL_3M = 5_000_000.0
 
 # Mandato com PL de inicio abaixo disto (somando os veiculos da seguradora) nao
 # tem % do PL: a razao de um PL pequeno e ruido. O piso do ranking de fundos.
@@ -277,17 +290,49 @@ def _veredito(
     return GAP_GESTORA
 
 
-def _leitura(xp: dict, pares: list[dict]) -> str:
-    """A XP contra a mediana das outras, em pontos percentuais do PL de inicio."""
+def _diferenca_na_base(delta_pp: float | None, pl_inicio: float | None) -> float | None:
+    """A diferenca em pontos percentuais, em R$ sobre o PL de inicio da XP.
+
+    E o que a XP teria a mais (sinal positivo) ou a menos nos 3 meses se captasse no
+    ritmo da outra seguradora. Em R$ da propria base da XP, e nao a diferenca bruta
+    das captacoes: esta compara veiculos de tamanhos diferentes, e o percentual
+    existe justamente para isso.
+    """
+    if delta_pp is None or not pl_inicio:
+        return None
+    return round(delta_pp / 100.0 * pl_inicio, 2)
+
+
+def _ler(delta_pp: float | None, na_base: float | None) -> tuple[str, bool]:
+    """(leitura, abaixo_do_limite): a diferenca so conta passando a faixa E o piso."""
+    if delta_pp is None or na_base is None:
+        return SEM_BASE, False
+    if abs(delta_pp) <= FAIXA_EM_LINHA_PP:
+        return EM_LINHA, False
+    if abs(na_base) <= LIMITE_NOMINAL_3M:
+        return EM_LINHA, True
+    return (CAPTA_MAIS if delta_pp > 0 else CAPTA_MENOS), False
+
+
+def _leitura(xp: dict, pares: list[dict]) -> dict:
+    """A XP contra a mediana das outras, em pontos percentuais do PL de inicio.
+
+    Devolve a leitura e os numeros que a sustentam: a diferenca para a mediana em pp
+    e em R$ sobre a base da XP, e se ela ficou em linha so por estar abaixo do piso.
+    """
     outras = [p["pct_pl"] for p in pares if p["pct_pl"] is not None]
     if xp["pct_pl"] is None or not outras:
-        return SEM_BASE
-    delta = xp["pct_pl"] - mediana(outras)
-    if delta > FAIXA_EM_LINHA_PP:
-        return CAPTA_MAIS
-    if delta < -FAIXA_EM_LINHA_PP:
-        return CAPTA_MENOS
-    return EM_LINHA
+        return {
+            "leitura": SEM_BASE, "delta_mediana_pp": None, "delta_na_base": None,
+            "abaixo_do_limite": False,
+        }
+    delta = round(xp["pct_pl"] - mediana(outras), 2)
+    na_base = _diferenca_na_base(delta, xp["pl_inicio"])
+    leitura, abaixo = _ler(delta, na_base)
+    return {
+        "leitura": leitura, "delta_mediana_pp": delta, "delta_na_base": na_base,
+        "abaixo_do_limite": abaixo,
+    }
 
 
 def _par(xp: dict, outra: dict) -> dict:
@@ -300,14 +345,8 @@ def _par(xp: dict, outra: dict) -> dict:
         round(xp["captacao_3m"] - outra["captacao_3m"], 2)
         if xp["captacao_3m"] is not None and outra["captacao_3m"] is not None else None
     )
-    if delta_pp is None:
-        leitura = SEM_BASE
-    elif delta_pp > FAIXA_EM_LINHA_PP:
-        leitura = CAPTA_MAIS
-    elif delta_pp < -FAIXA_EM_LINHA_PP:
-        leitura = CAPTA_MENOS
-    else:
-        leitura = EM_LINHA
+    na_base = _diferenca_na_base(delta_pp, xp["pl_inicio"])
+    leitura, abaixo = _ler(delta_pp, na_base)
     return {
         "platform_id": outra["platform_id"],
         "label": outra["label"],
@@ -317,6 +356,8 @@ def _par(xp: dict, outra: dict) -> dict:
         "ritmo": outra["ritmo"],
         "delta_pp": delta_pp,
         "delta_3m": delta_reais,
+        "delta_na_base": na_base,
+        "abaixo_do_limite": abaixo,
         "leitura": leitura,
     }
 
@@ -482,7 +523,10 @@ def montar_mandatos(
             mandato.update({
                 "xp": xp,
                 "pares": pares,
-                "leitura": _leitura(xp, pares) if pares else None,
+                **(_leitura(xp, pares) if pares else {
+                    "leitura": None, "delta_mediana_pp": None, "delta_na_base": None,
+                    "abaixo_do_limite": False,
+                }),
                 "xp_perde_e_outra_ganha": bool(
                     xp["captacao_3m"] is not None and xp["captacao_3m"] < 0
                     and any((p["captacao_3m"] or 0.0) > 0 for p in pares)
@@ -529,6 +573,7 @@ def montar_mandatos(
         "com_fluxo": flow is not None,
         "com_ritmo": com_semana,
         "faixa_em_linha_pp": FAIXA_EM_LINHA_PP,
+        "limite_nominal_3m": LIMITE_NOMINAL_3M,
         "funil": {
             "mandatos": len(mandatos),
             "em_comum": len(comuns),
@@ -571,6 +616,8 @@ def _comparacao(comuns: list[dict], baseline_id: str, ordem: list[str]) -> list[
             "xp_capta_mais": leituras.get(CAPTA_MAIS, 0),
             "xp_capta_menos": leituras.get(CAPTA_MENOS, 0),
             "em_linha": leituras.get(EM_LINHA, 0),
+            # Dos em linha, quantos passam da faixa em pp mas ficam abaixo do piso em R$.
+            "abaixo_do_limite": sum(1 for _, p in pares if p["abaixo_do_limite"]),
             "sem_base": leituras.get(SEM_BASE, 0),
             # Os dois lados somados so nos mandatos em que ha numero dos dois.
             "xp_captacao_3m": _soma(m["xp"]["captacao_3m"] for m, _ in com_valor),

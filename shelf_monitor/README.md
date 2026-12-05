@@ -575,13 +575,29 @@ atribuivel: o cotista unico do FIE e a seguradora, entao o fluxo do veiculo e o 
 planos dela. O mandato soma os veiculos de cada seguradora (sem o movimento
 estrutural) e compara a captacao em % do PL de inicio, nos 3 meses e na semana de
 referencia, com as datas de cada janela. A XP capta *menos*, *mais* ou *em linha*
-que a mediana das outras seguradoras que tem o mandato; **`FAIXA_EM_LINHA_PP` = 1,0
-ponto percentual** e a unica constante sem medicao propria (o BTG captou +2,0% do PL
-e a XP +0,0% nos 3 meses de 25/09) - calibrar na primeira execucao com a planilha
-real. O gap entra na lista do digest pelo criterio do digest de fundos: capta nos
-3 meses, ritmo da semana acelerando e mais de R$ 10 MM na semana.
+que a mediana das outras seguradoras que tem o mandato. A diferenca so conta se passa
+de **dois pisos**, e fica *em linha* se nao passa de um deles:
 
-Nas superficies: digest (gaps por mandato, mesma estrategia, base de seguradoras),
+- **`FAIXA_EM_LINHA_PP` = 1,0 ponto percentual** do PL de inicio (o BTG captou +2,0% do
+  PL e a XP +0,0% nos 3 meses de 25/09);
+- **`LIMITE_NOMINAL_3M` = R$ 5 MM** nos 3 meses (desde 01/12/2026): a diferenca em pp
+  vira reais sobre o PL de inicio *da propria XP* - o que ela teria a mais ou a menos
+  se captasse no ritmo da outra seguradora. O percentual sozinho promove o mandato
+  pequeno (8 pp sobre R$ 10 MM de PL sao R$ 0,8 MM). Vale "ate o limite, inclusive",
+  par a par e na leitura do mandato. O par que passa da faixa mas fica abaixo do
+  piso leva `abaixo_do_limite`: as superficies o rotulam "em linha (abaixo do piso em
+  R$)" e o digest conta quantas comparacoes o piso segurou. A diferenca em reais
+  (`delta_na_base`) vem em cada par, no mandato (contra a mediana) e nas abas
+  `Mandatos` e `Mesma estrategia`; o bloco traz o piso em `limite_nominal_3m`.
+
+As duas sao constantes sem medicao propria (`previdencia/mandatos.py`) - calibrar na
+primeira execucao com a planilha real. O gap entra na lista do digest pelo criterio
+do digest de fundos: capta nos 3 meses, ritmo da semana acelerando e mais de R$ 10 MM
+na semana.
+
+Nas superficies: digest (gaps por mandato e mesma estrategia; a qualidade da planilha
+de entrada **nao** entra no digest, que e o resultado final para os executivos - so o
+aviso de que a captacao nao foi calculada, quando falta o informe diario),
 dashboard (os paineis de mandato e a conferencia), planilha (abas `Mandatos`,
 `Gaps por mandato`, `Mesma estrategia`, `Veiculos por mandato` e `Conferencia da
 base`) e deck (dois slides). Os snapshots das seguradoras ficam em

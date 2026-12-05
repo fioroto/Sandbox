@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import unittest
 from dataclasses import replace
+from unittest import mock
 
 from shelf_monitor.enrich import KEY_MATCH, KEY_SITUACAO
 from shelf_monitor.models import SnapshotStatus
@@ -37,6 +38,7 @@ from shelf_monitor.previdencia.mandatos import (
     GAP_ESTRATEGIA,
     GAP_GESTORA,
     GAP_SEM_GESTORA,
+    LIMITE_NOMINAL_3M,
     PRODUTO_DO_CONCORRENTE,
     SEM_BASE,
     montar_mandatos,
@@ -150,6 +152,140 @@ class TestVeredito(unittest.TestCase):
         self.assertEqual(btg["sem_mandato"], 1)
 
 
+def _em_linha_com(xp_mm: float, btg_mm: float, *, xp_pl: float = 100 * MM,
+                  btg_pl: float = 100 * MM) -> dict:
+    """O mandato "Em Linha" com a captacao (MM) e o PL de inicio de cada lado."""
+    report = cenario()
+    report.retail_flow["_fluxos"] = [
+        fluxo("xp", 3, xp_mm, pl_inicio=xp_pl, semana_mm=5.0),
+        fluxo("btg", 3, btg_mm, pl_inicio=btg_pl, semana_mm=5.0),
+    ]
+    return _por_mandato(_montar(report))["Em Linha"]
+
+
+class TestLimiteNominal(unittest.TestCase):
+    """A diferenca so conta se passa da faixa em pp E do piso em R$ (sobre a base da XP).
+
+    O percentual sozinho promove o mandato pequeno: 8 pp sobre R$ 10 MM de PL sao
+    R$ 800 mil, e nao ha o que decidir com isso.
+    """
+
+    def test_o_piso_e_de_5_mm_nos_3_meses(self):
+        self.assertEqual(LIMITE_NOMINAL_3M, 5 * MM)
+        self.assertEqual(_montar()["limite_nominal_3m"], 5 * MM)
+
+    def test_diferenca_grande_em_pp_mas_pequena_em_reais_fica_em_linha(self):
+        # XP +10% e BTG +2% sobre R$ 10 MM de PL: 8 pp, mas so R$ 0,8 MM.
+        m = _em_linha_com(1.0, 0.2, xp_pl=10 * MM, btg_pl=10 * MM)
+        par = m["pares"][0]
+        self.assertEqual(par["delta_pp"], 8.0)
+        self.assertEqual(par["delta_na_base"], 0.8 * MM)
+        self.assertEqual(par["leitura"], EM_LINHA)
+        self.assertTrue(par["abaixo_do_limite"])
+        self.assertEqual(m["leitura"], EM_LINHA)
+        self.assertTrue(m["abaixo_do_limite"])
+
+    def test_a_mesma_diferenca_em_pp_sobre_um_pl_maior_passa_do_piso(self):
+        # 8 pp sobre R$ 100 MM: R$ 8 MM.
+        m = _em_linha_com(10.0, 2.0)
+        self.assertEqual(m["pares"][0]["delta_na_base"], 8 * MM)
+        self.assertEqual(m["pares"][0]["leitura"], CAPTA_MAIS)
+        self.assertFalse(m["pares"][0]["abaixo_do_limite"])
+        self.assertEqual(m["leitura"], CAPTA_MAIS)
+
+    def test_o_piso_vale_ate_o_limite_inclusive_nos_dois_sentidos(self):
+        # 5 pp sobre R$ 100 MM: exatamente R$ 5 MM - ainda em linha.
+        for xp, btg in ((7.0, 2.0), (2.0, 7.0)):
+            with self.subTest(xp=xp, btg=btg):
+                m = _em_linha_com(xp, btg)
+                self.assertEqual(abs(m["pares"][0]["delta_na_base"]), 5 * MM)
+                self.assertEqual(m["pares"][0]["leitura"], EM_LINHA)
+                self.assertTrue(m["pares"][0]["abaixo_do_limite"])
+        # Um centesimo de ponto acima do piso.
+        self.assertEqual(_em_linha_com(7.01, 2.0)["pares"][0]["leitura"], CAPTA_MAIS)
+        self.assertEqual(_em_linha_com(2.0, 7.01)["pares"][0]["leitura"], CAPTA_MENOS)
+
+    def test_dentro_da_faixa_em_pp_nao_e_abaixo_do_limite(self):
+        # Em linha pela faixa: nao ha o que o piso tenha segurado.
+        m = _em_linha_com(2.0, 1.5)
+        self.assertEqual(m["pares"][0]["leitura"], EM_LINHA)
+        self.assertFalse(m["pares"][0]["abaixo_do_limite"])
+        self.assertFalse(m["abaixo_do_limite"])
+
+    def test_o_reais_e_sobre_a_base_da_xp_e_nao_a_diferenca_bruta_das_captacoes(self):
+        # A XP capta 10% de R$ 100 MM (10 MM); o BTG, 2% de R$ 1 bi (20 MM). Em R$ brutos
+        # a XP esta 10 MM atras, mas em % do PL esta 8 pp a frente: sobre a base dela, R$ 8 MM.
+        m = _em_linha_com(10.0, 20.0, btg_pl=1000 * MM)
+        par = m["pares"][0]
+        self.assertEqual(par["delta_3m"], -10 * MM)
+        self.assertEqual(par["delta_pp"], 8.0)
+        self.assertEqual(par["delta_na_base"], 8 * MM)
+        self.assertEqual(par["leitura"], CAPTA_MAIS)
+
+    def test_cada_par_e_lido_pelo_proprio_piso(self):
+        # A XP capta 10% de R$ 100 MM. Contra o BTG (2%) a diferenca e de 8 pp, R$ 8 MM:
+        # conta. Contra o Itau (6%) e de 4 pp, R$ 4 MM: abaixo do piso, em linha. A
+        # leitura do mandato e contra a mediana das duas (4%): 6 pp, R$ 6 MM.
+        report = cenario()
+        report.snapshots[2].funds.append(oferta("itau", 9, "Em Linha"))
+        report.retail_flow["_fluxos"] = [
+            fluxo("xp", 3, 10.0, semana_mm=5.0),
+            fluxo("btg", 3, 2.0, semana_mm=5.0),
+            fluxo("itau", 9, 6.0, semana_mm=5.0),
+        ]
+        m = _por_mandato(_montar(report))["Em Linha"]
+        pares = {p["platform_id"]: p for p in m["pares"]}
+        self.assertEqual(pares["btg"]["leitura"], CAPTA_MAIS)
+        self.assertFalse(pares["btg"]["abaixo_do_limite"])
+        self.assertEqual(pares["itau"]["delta_pp"], 4.0)
+        self.assertEqual(pares["itau"]["delta_na_base"], 4 * MM)
+        self.assertEqual(pares["itau"]["leitura"], EM_LINHA)
+        self.assertTrue(pares["itau"]["abaixo_do_limite"])
+        self.assertEqual(m["delta_mediana_pp"], 6.0)
+        self.assertEqual(m["leitura"], CAPTA_MAIS)
+
+    def test_a_leitura_do_mandato_usa_a_diferenca_para_a_mediana(self):
+        m = _por_mandato(_montar())["Comum Mais"]
+        # XP +10%, BTG +2%, Itau +3%: mediana 2,5%, 7,5 pp, R$ 7,5 MM sobre R$ 100 MM.
+        self.assertEqual(m["delta_mediana_pp"], 7.5)
+        self.assertEqual(m["delta_na_base"], 7.5 * MM)
+        self.assertEqual(m["leitura"], CAPTA_MAIS)
+
+    def test_o_quadro_conta_os_que_o_piso_segurou(self):
+        # Dois mandatos em comum com o BTG, os dois com 8 pp: um sobre R$ 100 MM e o
+        # outro sobre R$ 10 MM de PL.
+        report = cenario()
+        report.snapshots[0].funds.append(oferta("xp", 7, "Pequeno"))
+        report.snapshots[1].funds.append(oferta("btg", 8, "Pequeno"))
+        report.retail_flow["_fluxos"] += [
+            fluxo("xp", 7, 1.0, pl_inicio=10 * MM, semana_mm=1.0),
+            fluxo("btg", 8, 0.2, pl_inicio=10 * MM, semana_mm=1.0),
+        ]
+        bloco = _montar(report)
+        btg = next(c for c in bloco["comparacao"] if c["platform_id"] == "btg")
+        self.assertEqual(btg["mandatos_em_comum"], 5)
+        self.assertEqual(btg["abaixo_do_limite"], 1)
+        pequeno = _por_mandato(bloco)["Pequeno"]
+        self.assertEqual(pequeno["leitura"], EM_LINHA)
+        # Continua somando: as leituras fecham os mandatos em comum.
+        self.assertEqual(
+            btg["xp_capta_mais"] + btg["em_linha"] + btg["xp_capta_menos"] + btg["sem_base"],
+            btg["mandatos_em_comum"],
+        )
+
+    def test_sem_base_nao_tem_diferenca_em_reais(self):
+        par = _por_mandato(_montar())["Sem Base"]["pares"][0]
+        self.assertEqual(par["leitura"], SEM_BASE)
+        self.assertIsNone(par["delta_na_base"])
+        self.assertFalse(par["abaixo_do_limite"])
+
+    def test_mandato_exclusivo_nao_tem_leitura_nem_diferenca(self):
+        m = _por_mandato(_montar())["Exclusivo XP"]
+        self.assertIsNone(m["leitura"])
+        self.assertIsNone(m["delta_na_base"])
+        self.assertFalse(m["abaixo_do_limite"])
+
+
 class TestCaptacao(unittest.TestCase):
     def setUp(self):
         self.bloco = _montar()
@@ -181,15 +317,17 @@ class TestCaptacao(unittest.TestCase):
 
     def test_a_faixa_de_em_linha_vale_ate_o_limite_inclusive(self):
         report = cenario()
-        # XP 2% contra BTG 1% - exatamente a faixa: ainda em linha.
-        report.retail_flow["_fluxos"] = [
-            fluxo("xp", 3, 2.0, semana_mm=5.0), fluxo("btg", 3, 2.0 - FAIXA_EM_LINHA_PP),
-        ]
-        self.assertEqual(_por_mandato(_montar(report))["Em Linha"]["leitura"], EM_LINHA)
-        report.retail_flow["_fluxos"] = [
-            fluxo("xp", 3, 2.1, semana_mm=5.0), fluxo("btg", 3, 1.0),
-        ]
-        self.assertEqual(_por_mandato(_montar(report))["Em Linha"]["leitura"], CAPTA_MAIS)
+        # So a faixa em pp: o piso em R$ fica de fora (zero) para nao mascarar o corte.
+        with mock.patch("shelf_monitor.previdencia.mandatos.LIMITE_NOMINAL_3M", 0.0):
+            # XP 2% contra BTG 1% - exatamente a faixa: ainda em linha.
+            report.retail_flow["_fluxos"] = [
+                fluxo("xp", 3, 2.0, semana_mm=5.0), fluxo("btg", 3, 2.0 - FAIXA_EM_LINHA_PP),
+            ]
+            self.assertEqual(_por_mandato(_montar(report))["Em Linha"]["leitura"], EM_LINHA)
+            report.retail_flow["_fluxos"] = [
+                fluxo("xp", 3, 2.1, semana_mm=5.0), fluxo("btg", 3, 1.0),
+            ]
+            self.assertEqual(_por_mandato(_montar(report))["Em Linha"]["leitura"], CAPTA_MAIS)
 
     def test_pl_de_inicio_abaixo_de_1_mm_nao_tem_percentual(self):
         sem_base = self.m["Sem Base"]

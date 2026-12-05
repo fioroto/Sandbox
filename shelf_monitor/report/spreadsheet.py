@@ -37,8 +37,9 @@ from shelf_monitor.models import (
 )
 from shelf_monitor.normalize import format_cnpj
 from shelf_monitor.profile import split_by_profile
-from shelf_monitor.report.mandatos import ROTULOS_DA_LEITURA
+from shelf_monitor.report.mandatos import piso as piso_dos_mandatos
 from shelf_monitor.report.mandatos import prazos as prazos_dos_mandatos
+from shelf_monitor.report.mandatos import rotulo_da_leitura
 from shelf_monitor.report.retail_flow import (
     TREND_LABELS,
     leitura_da_captacao,
@@ -1045,6 +1046,17 @@ def _aba_de_tabela(
     return sheet
 
 
+def _nota_do_piso(bloco: dict) -> str:
+    """O piso em reais da leitura de captacao, para a nota das abas de mandato."""
+    limite = piso_dos_mandatos(bloco)
+    if not limite:
+        return ""
+    return (
+        f"Piso em reais: a diferença só conta se, sobre o PL de início da XP, passa de {limite} "
+        "nos 3 meses; abaixo disso a leitura fica em linha. "
+    )
+
+
 def _add_mandatos_sheets(workbook: Workbook, bloco: dict) -> None:
     """As abas da previdencia por mandato: gaps, mesma estrategia, veiculos e conferencia.
 
@@ -1077,7 +1089,8 @@ def _add_mandatos_sheets(workbook: Workbook, bloco: dict) -> None:
                 c["captacao_3m"], c["captacao_semana"], c["pl_inicio"], c["pct_pl"],
                 c["ritmo"].replace("_", " ") if c["ritmo"] != "sem_serie" else "",
                 par["delta_pp"] if par else None,
-                ROTULOS_DA_LEITURA.get(par["leitura"], "") if par else "",
+                par["delta_na_base"] if par else None,
+                rotulo_da_leitura(par) if par else "",
                 "Sim" if m.get("na_lista") else "",
             ])
     _aba_de_tabela(
@@ -1089,13 +1102,15 @@ def _add_mandatos_sheets(workbook: Workbook, bloco: dict) -> None:
             ("Captação em 3 meses (R$)", 16, _MONEY), ("Captação na semana (R$)", 16, _MONEY),
             ("PL de início (R$)", 16, _MONEY), ("Captação / PL de início (%)", 14, _PCT_COM_SINAL),
             ("Ritmo na semana", 14, None), ("Diferença da XP (pp)", 12, _PP_COM_SINAL),
-            ("Leitura contra a XP", 18, None), ("Na lista do digest", 10, None),
+            ("Diferença na base da XP (R$)", 16, _MONEY),
+            ("Leitura contra a XP", 26, None), ("Na lista do digest", 10, None),
         ],
         linhas,
         "Uma linha por mandato e seguradora, para tabela dinâmica. Captação: a do fundo no "
         "informe diário da CVM, somada nos veículos da seguradora no mandato, sem o movimento "
         "estrutural. Diferença da XP: XP menos a seguradora da linha, em pontos percentuais do "
-        "PL de início. " + nota_de_prazo,
+        "PL de início e em R$ sobre o PL de início da XP (o que ela teria a mais ou a menos se "
+        "captasse no ritmo da outra). " + _nota_do_piso(bloco) + nota_de_prazo,
     )
 
     # Gaps por mandato.
@@ -1128,17 +1143,20 @@ def _add_mandatos_sheets(workbook: Workbook, bloco: dict) -> None:
 
     # Mesma estrategia: um mandato em comum por linha, uma coluna de % do PL por seguradora.
     cabecalho = [
-        ("Mandato Mãe Prev.", 28, None), ("Gestora", 26, None), ("Leitura da XP", 18, None),
+        ("Mandato Mãe Prev.", 28, None), ("Gestora", 26, None), ("Leitura da XP", 26, None),
     ]
     for pid in casas:
         cabecalho += [
             (f"{rotulos[pid]}: captação / PL de início (%)", 16, _PCT_COM_SINAL),
             (f"{rotulos[pid]}: captação em 3 meses (R$)", 16, _MONEY),
         ]
-    cabecalho += [("Maior diferença da XP (pp)", 14, _PP_COM_SINAL), ("Contra", 16, None)]
+    cabecalho += [
+        ("Maior diferença da XP (pp)", 14, _PP_COM_SINAL),
+        ("Na base da XP (R$)", 16, _MONEY), ("Contra", 16, None),
+    ]
     comuns = []
     for m in bloco["comuns"]:
-        valores = [m["mandato"], m["gestora"] or "", ROTULOS_DA_LEITURA.get(m["leitura"], "")]
+        valores = [m["mandato"], m["gestora"] or "", rotulo_da_leitura(m)]
         for pid in casas:
             c = m["casas"].get(pid)
             valores += [c["pct_pl"], c["captacao_3m"]] if c else [None, None]
@@ -1146,15 +1164,18 @@ def _add_mandatos_sheets(workbook: Workbook, bloco: dict) -> None:
             (p for p in m["pares"] if p["delta_pp"] is not None), key=lambda p: p["delta_pp"]
         )
         alvo = comparados[0] if comparados else None
-        valores += [alvo["delta_pp"], alvo["label"]] if alvo else [None, ""]
+        valores += (
+            [alvo["delta_pp"], alvo["delta_na_base"], alvo["label"]] if alvo else [None, None, ""]
+        )
         comuns.append(valores)
     _aba_de_tabela(
         workbook, "Mesma estratégia", cabecalho, comuns,
         "Mandatos em que a XP Seguros e ao menos outra seguradora têm veículo. A captação é "
         "comparada em % do PL de início dos veículos da seguradora no mandato (só com PL de "
         f"início de ao menos R$ 1 MM). Em linha: diferença de até "
-        f"{bloco['faixa_em_linha_pp']:.0f} pp contra a mediana das outras. Maior diferença: a "
-        "pior da XP contra uma seguradora. " + nota_de_prazo,
+        f"{bloco['faixa_em_linha_pp']:.0f} pp contra a mediana das outras, ou abaixo do piso em "
+        "reais. Maior diferença: a pior da XP contra uma seguradora. "
+        + _nota_do_piso(bloco) + nota_de_prazo,
     )
 
     # Veiculos por mandato.

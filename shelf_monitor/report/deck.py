@@ -22,6 +22,7 @@ from shelf_monitor.report.mandatos import (
     gaps_da_lista,
     mm as _mm_mandato,
     pct_do_pl,
+    piso as _piso_dos_mandatos,
     pp as _pp_mandato,
     prazos as _prazos_dos_mandatos,
 )
@@ -483,7 +484,8 @@ def _mandatos_comuns(prs, bloco: dict):
     _text(slide, 0.6, y, 12, 0.4, "Onde a XP Seguros capta menos", 13, bold=True)
     _table(
         slide, 0.6, y + 0.45, 12.1,
-        ["Mandato", "XP Seguros", "Outras seguradoras", "Diferença"],
+        ["Mandato", "XP Seguros", "Outras seguradoras",
+         "Diferença" + (f" (piso {_piso_dos_mandatos(bloco)})" if _piso_dos_mandatos(bloco) else "")],
         [
             [
                 m["mandato"],
@@ -492,7 +494,8 @@ def _mandatos_comuns(prs, bloco: dict):
                     f"{p['label']} {pct_do_pl(p['pct_pl'])}" for p in m["pares"]
                 ),
                 ", ".join(
-                    f"{_pp_mandato(p['delta_pp'])} ({p['label']})"
+                    f"{_pp_mandato(p['delta_pp'])}, {_mm_mandato(p['delta_na_base'])} "
+                    f"({p['label']})"
                     for p in m["pares"] if p["delta_pp"] is not None
                 ) or "-",
             ]
